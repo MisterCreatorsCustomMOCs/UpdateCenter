@@ -13,22 +13,22 @@
    "path": ""
   },
   {
-   "repo": "BrickConnect",
+   "repo": "BrickConnect-for-EdgeTX",
    "branch": "main",
    "path": ""
   },
   {
-   "repo": "LightPad",
+   "repo": "LightPad-for-EdgeTX",
    "branch": "main",
    "path": ""
   },
   {
-   "repo": "PortFinder",
+   "repo": "PortFinder-for-EdgeTX",
    "branch": "main",
    "path": ""
   },
   {
-   "repo": "ModelShare",
+   "repo": "ModelShare-for-EdgeTX",
    "branch": "main",
    "path": ""
   },
@@ -38,12 +38,12 @@
    "path": ""
   },
   {
-   "repo": "RGBStatus",
+   "repo": "LED-Status-for-EdgeTX",
    "branch": "main",
    "path": ""
   },
   {
-   "repo": "EdgeTX-PL18EV-Firmware",
+   "repo": "EdgeTX-2.12.5-Custom-Build-for-Flysky-Paladin-PL18EV",
    "branch": "main",
    "path": ""
   }
