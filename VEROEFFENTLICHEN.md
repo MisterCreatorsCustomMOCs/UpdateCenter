@@ -19,6 +19,14 @@ Fertig. Auf der Funke im Update Center auf **Suchen** tippen. GitHub liefert ge�
 
 Wichtig: `update.json` immer nach der letzten Dateiänderung neu erzeugen. Passt die Prüfsumme nicht, lädt die Bridge die Datei nicht („Download beschädigt“).
 
+## Neue Bridge-Firmware
+
+Die Firmware der MC Brick Bridge liegt im Repo **BrickConnect-for-EdgeTX** im Ordner `BRICKBRIDGE` (eigenes Paket, im Katalog mit `"path": "BRICKBRIDGE"`). Der Quellcode bleibt privat.
+
+1. Neue `mc-brick-bridge-<Version>-esp32s3-ota.bin` in `BRICKBRIDGE` legen.
+2. In `BRICKBRIDGE/update.src.json` die `version` anpassen.
+3. `update-json-erstellen.bat` starten (nimmt automatisch die neueste `-ota.bin`), dann pushen.
+
 ## update.src.json
 
 ```json

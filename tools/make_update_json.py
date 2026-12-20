@@ -121,11 +121,21 @@ def main(args):
     folders = args
     if args[0] == "--all":
         root = args[1]
-        folders = sorted(os.path.dirname(p) for p in glob.glob(os.path.join(root, "*", "update.src.json")))
+        # project folders and one level below (e.g. "Custom EdgeTX V2.12.5/<repo folder>")
+        found = glob.glob(os.path.join(root, "*", "update.src.json")) + \
+                glob.glob(os.path.join(root, "*", "*", "update.src.json"))
+        folders = sorted(os.path.dirname(p) for p in found)
+    errors = 0
     for d in folders:
         print(d)
-        build(d)
-    return 0
+        try:
+            build(d)
+        except SystemExit as e:      # one broken project must not stop the others
+            print(e)
+            errors += 1
+    if errors:
+        print(f"\n{errors} project(s) with errors, their update.json was NOT changed")
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
