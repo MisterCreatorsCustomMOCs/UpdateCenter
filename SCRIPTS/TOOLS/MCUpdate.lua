@@ -1,4 +1,4 @@
--- MC Update Center v1.2 for EdgeTX (Flysky Paladin PL18 / PL18EV)
+-- MC Update Center v1.3 for EdgeTX (Flysky Paladin PL18 / PL18EV)
 -- Installs and updates all MisterCreators Custom MOCs projects from GitHub
 -- (Brick Connect, LightPad, ModelShare, PortFinder, ... and the MC Brick Bridge
 -- firmware). The MC Brick Bridge (2.8 or newer) connects to the home WLAN,
@@ -16,7 +16,7 @@
 local toolName = "TNS|MC Update Center|TNE"
 
 local APP_NAME = "MC Update Center"
-local VERSION  = "v1.2"
+local VERSION  = "v1.3"
 
 local FRAME       = 0x8C
 local ADDR_MODULE = 0xEE
@@ -26,8 +26,12 @@ local REG_FILE    = REG_DIR .. "/installed.txt"
 local LANG_FILE   = "/SCRIPTS/mclang.txt"                       -- language of all MisterCreators programs
 local CFG_FILE    = "/SCRIPTS/TOOLS/BrickConnect/config.txt"   -- older place (Brick Connect up to 2.5)
 local PER_PAGE    = 4
-local CHUNKS_MIN  = 4        -- data frames per request (adapts to lost frames)
-local CHUNKS_MAX  = 16
+-- Data frames per request. EdgeTX keeps only 256 bytes of CRSF frames for Lua between
+-- two runs of the script: 4 frames of 48 data bytes (58 bytes each) fit, a 5th is dropped.
+-- (1.2 asked for 8-16 frames: the tail got lost and every block waited for the timeout.)
+local CHUNKS_MAX  = 4
+local CHUNKS_MIN  = 2
+local DATA_RETRY  = 25       -- ask again after 0.25 s without the rest of a block
 local unpack      = table.unpack or unpack
 
 ---------------------------------------------------------------------
@@ -347,7 +351,9 @@ local function handleFrame(d)
   end
 end
 
-local function comm()
+-- receive everything that is queued for Lua (run() then lets the job react and sends
+-- in the same run, so a new data request goes out without waiting for the next run)
+local function commRx()
   for _ = 1, 40 do
     local cmd, data = crossfireTelemetryPop()
     if cmd == nil then break end
@@ -363,11 +369,16 @@ local function comm()
     lastPoll = t
   end
   -- WLAN state (also keeps the home WLAN of the bridge on)
-  if bridge.info and hasUpdater() and t - lastPoll > (job and 150 or 50) and not queueHas(0x50) and #queue < 4 then
+  -- not while file data flows: the answer would take the room of a data frame (EdgeTX keeps 256 bytes)
+  local streaming = job and job.phase == "data"
+  if bridge.info and hasUpdater() and not streaming and t - lastPoll > (job and 150 or 50) and not queueHas(0x50) and #queue < 4 then
     send(0x50)
     if screen == "main" and check.state == 1 then send(0x61) end
     lastPoll = t
   end
+end
+
+local function commTx()
   -- one frame per run
   if #queue > 0 then
     local avail = crossfireTelemetryPush()
@@ -476,12 +487,14 @@ end
 local function requestData()
   local a = { job.file }
   put32(a, job.off)
-  -- adapt the block size: smaller after lost frames, bigger while all arrive
-  job.chunks = job.chunks or 8
-  if job.gap then
-    job.chunks = math.max(CHUNKS_MIN, job.chunks - 2)
-  elseif job.reqEnd and job.off >= job.reqEnd then
-    job.chunks = math.min(CHUNKS_MAX, job.chunks + 1)
+  -- block size: one less after lost frames, back up while all arrive
+  job.chunks = job.chunks or CHUNKS_MAX
+  if job.gap or (job.reqEnd and job.off < job.reqEnd) then
+    job.chunks = math.max(CHUNKS_MIN, job.chunks - 1)
+    job.lost = (job.lost or 0) + 1
+  elseif job.reqEnd then
+    job.okRuns = (job.okRuns or 0) + 1
+    if job.okRuns >= 20 then job.chunks = math.min(CHUNKS_MAX, job.chunks + 1); job.okRuns = 0 end
   end
   job.gap = false
   a[#a + 1] = job.chunks
@@ -606,8 +619,8 @@ local function jobTick()
     send(0x66, { job.file })
     job.lastAsk = t
   elseif job.phase == "data" then
-    -- next block when this one is in, again after 0.6 s if frames got lost
-    if (job.off >= job.reqEnd or job.gap or t - job.reqAt > 60) and not queueHas(0x67) then
+    -- next block as soon as this one is in, again after 0.25 s if frames got lost
+    if (job.off >= job.reqEnd or job.gap or t - job.reqAt > DATA_RETRY) and not queueHas(0x67) then
       requestData()
     end
   end
@@ -1076,8 +1089,9 @@ local function run(event, touchState)
     return 1
   end
 
-  comm()
+  commRx()
   jobTick()
+  commTx()
   if check.state == 2 and pkgCount < 0 and fetchPkgsPending and #queue == 0 then
     fetchPkgsPending = false     -- answers did not come: ask again
   end

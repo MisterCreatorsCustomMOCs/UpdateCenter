@@ -1,6 +1,6 @@
 # MC Update Center
 
-**Author:** MisterCreators Custom MOCs · **Version:** 1.2
+**Author:** MisterCreators Custom MOCs · **Version:** 1.3
 
 Installs and updates all MisterCreators Custom MOCs projects on an EdgeTX radio straight from GitHub – without a PC. The MC Brick Bridge (firmware 2.8 or newer) connects to your home WLAN, downloads the files and sends them to the radio; the tool writes them to the SD card. The bridge firmware updates itself directly over WLAN.
 
@@ -36,7 +36,7 @@ Copy `SCRIPTS/TOOLS/MCUpdate.lua` to `/SCRIPTS/TOOLS/` on the SD card. After tha
    - **Again** – installs the current version again.
 4. **Update all** installs all updates; the bridge firmware comes last because the bridge restarts afterwards.
 
-While files are downloaded, the bridge disconnects all Bluetooth devices (memory for the HTTPS connection). The transfer to the radio runs at a few KB/s: scripts take seconds, a radio firmware (1.6 MB) a few minutes. A radio firmware is only copied to `/FIRMWARE` – flash it in the EdgeTX bootloader as usual.
+While files are downloaded, the bridge disconnects all Bluetooth devices (memory for the HTTPS connection). The transfer to the radio runs at about 2–4 KB/s: scripts take seconds, a radio firmware (1.6 MB) about 7–12 minutes. A radio firmware is only copied to `/FIRMWARE` – flash it in the EdgeTX bootloader as usual.
 
 Files are written as `<name>.mcu` first and only replace the old file when they arrived completely. Your own settings (e.g. `configs.lua` of LightPad) are only written when they don't exist yet. Extra widget copies (e.g. `LightPad2`) are only updated when they exist on the radio.
 
@@ -62,6 +62,7 @@ See [VEROEFFENTLICHEN.md](VEROEFFENTLICHEN.md) (German). In short: raise `versio
 
 ## Version history
 
+- **v1.3**: About 7 times faster transfer to the radio: requests only as many data frames as EdgeTX keeps for Lua between two runs (4), the next request goes out in the same run, lost frames are asked again after 0.25 s instead of 0.6 s.
 - **v1.2**: A failed download shows why (HTTP status or no connection), which file and the free RAM of the bridge (needs bridge 2.9.1).
 - **v1.1**: Language button **DE** / **EN**, shared with all MisterCreators programs (`/SCRIPTS/mclang.txt`).
 - **v1.0**: first version (needs MC Brick Bridge 2.8).
