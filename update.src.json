@@ -1,0 +1,5 @@
+{
+ "id": "updatecenter", "name": "MC Update Center", "version": "1.0",
+ "detect": "/SCRIPTS/TOOLS/MCUpdate.lua",
+ "files": [{"src": "SCRIPTS/TOOLS/MCUpdate.lua", "dst": "/SCRIPTS/TOOLS/"}]
+}

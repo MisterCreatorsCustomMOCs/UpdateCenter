@@ -1,0 +1,14 @@
+{
+ "id": "updatecenter",
+ "name": "MC Update Center",
+ "version": "1.0",
+ "detect": "/SCRIPTS/TOOLS/MCUpdate.lua",
+ "files": [
+  {
+   "src": "SCRIPTS/TOOLS/MCUpdate.lua",
+   "dst": "/SCRIPTS/TOOLS/MCUpdate.lua",
+   "size": 36449,
+   "sha256": "fd363d871065b9e917c3b3e43f081e94f44ca79c5cf0357817289315913d45b7"
+  }
+ ]
+}

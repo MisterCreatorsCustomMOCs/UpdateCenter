@@ -1,0 +1,51 @@
+{
+ "v": 1,
+ "owner": "MisterCreatorsCustomMOCs",
+ "packages": [
+  {
+   "repo": "UpdateCenter",
+   "branch": "main",
+   "path": ""
+  },
+  {
+   "repo": "BrickBridge",
+   "branch": "main",
+   "path": ""
+  },
+  {
+   "repo": "BrickConnect",
+   "branch": "main",
+   "path": ""
+  },
+  {
+   "repo": "LightPad",
+   "branch": "main",
+   "path": ""
+  },
+  {
+   "repo": "PortFinder",
+   "branch": "main",
+   "path": ""
+  },
+  {
+   "repo": "ModelShare",
+   "branch": "main",
+   "path": ""
+  },
+  {
+   "repo": "RxTxBatt",
+   "branch": "main",
+   "path": ""
+  },
+  {
+   "repo": "RGBStatus",
+   "branch": "main",
+   "path": ""
+  },
+  {
+   "repo": "EdgeTX-PL18EV-Firmware",
+   "branch": "main",
+   "path": ""
+  }
+ ]
+}
