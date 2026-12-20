@@ -1,6 +1,6 @@
 # MC Update Center
 
-**Author:** MisterCreators Custom MOCs · **Version:** 1.1
+**Author:** MisterCreators Custom MOCs · **Version:** 1.2
 
 Installs and updates all MisterCreators Custom MOCs projects on an EdgeTX radio straight from GitHub – without a PC. The MC Brick Bridge (firmware 2.8 or newer) connects to your home WLAN, downloads the files and sends them to the radio; the tool writes them to the SD card. The bridge firmware updates itself directly over WLAN.
 
@@ -62,5 +62,6 @@ See [VEROEFFENTLICHEN.md](VEROEFFENTLICHEN.md) (German). In short: raise `versio
 
 ## Version history
 
+- **v1.2**: A failed download shows why (HTTP status or no connection), which file and the free RAM of the bridge (needs bridge 2.9.1).
 - **v1.1**: Language button **DE** / **EN**, shared with all MisterCreators programs (`/SCRIPTS/mclang.txt`).
 - **v1.0**: first version (needs MC Brick Bridge 2.8).

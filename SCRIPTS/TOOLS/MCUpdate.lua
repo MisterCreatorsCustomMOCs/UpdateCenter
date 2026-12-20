@@ -1,4 +1,4 @@
--- MC Update Center v1.1 for EdgeTX (Flysky Paladin PL18 / PL18EV)
+-- MC Update Center v1.2 for EdgeTX (Flysky Paladin PL18 / PL18EV)
 -- Installs and updates all MisterCreators Custom MOCs projects from GitHub
 -- (Brick Connect, LightPad, ModelShare, PortFinder, ... and the MC Brick Bridge
 -- firmware). The MC Brick Bridge (2.8 or newer) connects to the home WLAN,
@@ -16,7 +16,7 @@
 local toolName = "TNS|MC Update Center|TNE"
 
 local APP_NAME = "MC Update Center"
-local VERSION  = "v1.1"
+local VERSION  = "v1.2"
 
 local FRAME       = 0x8C
 local ADDR_MODULE = 0xEE
@@ -56,6 +56,7 @@ local TXT = {
     oldBridge = "Die Bridge braucht Firmware 2.8 oder neuer.", oldBridge2 = "Einmal mit Brick Connect updaten.",
     skipped = "übersprungen (Ordner fehlt)", writeErr = "Kann %s nicht schreiben",
     note = "Hinweis", restartTool = "Update Center neu starten, um die neue Version zu nutzen.",
+    noConn = "keine Verbindung", brokeOff = "abgebrochen", file = "Datei",
     E1 = "kein WLAN", E2 = "GitHub nicht erreichbar", E3 = "Datei fehlerhaft", E4 = "zu groß",
     E5 = "Download beschädigt", E6 = "Flash-Fehler", E7 = "Bridge beschäftigt", E8 = "zu wenig Speicher",
     E9 = "abgebrochen",
@@ -82,6 +83,7 @@ local TXT = {
     oldBridge = "The bridge needs firmware 2.8 or newer.", oldBridge2 = "Update it once with Brick Connect.",
     skipped = "skipped (folder missing)", writeErr = "Can't write %s",
     note = "Note", restartTool = "Restart the Update Center to use the new version.",
+    noConn = "no connection", brokeOff = "broke off", file = "file",
     E1 = "no WLAN", E2 = "GitHub not reachable", E3 = "file damaged", E4 = "too big",
     E5 = "download damaged", E6 = "flash error", E7 = "bridge busy", E8 = "not enough memory",
     E9 = "cancelled",
@@ -524,7 +526,16 @@ local function jobFrame(cmd, d)
       elseif job.prepState == 4 then
         job.phase = "bridgeq"
       elseif job.prepState == 3 then
-        finishJob(job.pkg.name .. ": " .. errTxt(job.prepErr))
+        local msg = job.pkg.name .. ": " .. errTxt(job.prepErr)
+        -- bridge 2.9.1+: why (HTTP status, 0 = no connection, -1 = broke off), which file, free RAM
+        if d[19] and (job.prepErr == 2 or job.prepErr == 8) then
+          local st = d[16] + d[17] * 256
+          if st >= 32768 then st = st - 65536 end
+          local why = (st > 0) and ("HTTP " .. st) or ((st == 0) and T("noConn") or T("brokeOff"))
+          msg = msg .. string.format(" (%s, %s %d/%d, %d KB)", why, T("file"), (d[6] or 0) + 1,
+            math.max(d[7] or 0, (d[6] or 0) + 1), d[18] + d[19] * 256)
+        end
+        finishJob(msg)
       end
     end
   elseif cmd == 0x66 then
@@ -987,7 +998,14 @@ local function drawWork()
     end
     return
   elseif job.phase == "done" then
-    text(W / 2, 90, job.msg or "", CENTER + C.white)
+    -- long messages (error with details) in two lines, split at " ("
+    local m1, m2 = string.match(job.msg or "", "^(.-)%s(%(.+%))$")
+    if m1 and #(job.msg or "") > 40 then
+      text(W / 2, 80, m1, CENTER + C.white)
+      text(W / 2, 104, m2, CENTER + SMLSIZE + C.text)
+    else
+      text(W / 2, 90, job.msg or "", CENTER + C.white)
+    end
     if job.skipped then text(W / 2, 118, job.skipped .. " " .. T("skipped"), CENTER + SMLSIZE + C.text) end
     if job.selfUpdated then text(W / 2, 140, T("restartTool"), CENTER + SMLSIZE + C.accent) end
     if job.pkg and job.pkg.note and job.pkg.note ~= "" then
