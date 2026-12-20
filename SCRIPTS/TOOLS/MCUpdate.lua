@@ -1,4 +1,4 @@
--- MC Update Center v1.0 for EdgeTX (Flysky Paladin PL18 / PL18EV)
+-- MC Update Center v1.1 for EdgeTX (Flysky Paladin PL18 / PL18EV)
 -- Installs and updates all MisterCreators Custom MOCs projects from GitHub
 -- (Brick Connect, LightPad, ModelShare, PortFinder, ... and the MC Brick Bridge
 -- firmware). The MC Brick Bridge (2.8 or newer) connects to the home WLAN,
@@ -16,14 +16,15 @@
 local toolName = "TNS|MC Update Center|TNE"
 
 local APP_NAME = "MC Update Center"
-local VERSION  = "v1.0"
+local VERSION  = "v1.1"
 
 local FRAME       = 0x8C
 local ADDR_MODULE = 0xEE
 local ADDR_RADIO  = 0xEA
 local REG_DIR     = "/SCRIPTS/TOOLS/MCUpdate"
 local REG_FILE    = REG_DIR .. "/installed.txt"
-local CFG_FILE    = "/SCRIPTS/TOOLS/BrickConnect/config.txt"   -- language of Brick Connect
+local LANG_FILE   = "/SCRIPTS/mclang.txt"                       -- language of all MisterCreators programs
+local CFG_FILE    = "/SCRIPTS/TOOLS/BrickConnect/config.txt"   -- older place (Brick Connect up to 2.5)
 local PER_PAGE    = 4
 local CHUNKS_MIN  = 4        -- data frames per request (adapts to lost frames)
 local CHUNKS_MAX  = 16
@@ -222,12 +223,26 @@ local function saveRegistry()
 end
 
 local function loadLang()
-  local f = io.open(CFG_FILE, "r")
-  if not f then return end
-  local txt = io.read(f, 256) or ""
-  io.close(f)
-  local l = string.match(txt, "lang=(%a%a)")
-  if l and TXT[l] then lang = l end
+  for _, p in ipairs({ LANG_FILE, CFG_FILE }) do
+    local f = io.open(p, "r")
+    if f then
+      local txt = io.read(f, 256) or ""
+      io.close(f)
+      local l = string.match(txt, "lang=(%a%a)")
+      if l and TXT[l] then lang = l; return end
+    end
+  end
+  if getGeneralSettings then
+    local ok, gs = pcall(getGeneralSettings)
+    if ok and gs and type(gs.language) == "string" and string.lower(string.sub(gs.language, 1, 2)) ~= "de" then
+      lang = "en"
+    end
+  end
+end
+
+local function saveLang()
+  local f = io.open(LANG_FILE, "w")
+  if f then io.write(f, "lang=" .. lang .. "\n"); io.close(f) end
 end
 
 ---------------------------------------------------------------------
@@ -688,6 +703,11 @@ end
 
 local function drawMain()
   titleBar(APP_NAME, nil, T("sub") .. "  " .. VERSION)
+  -- language switch DE / EN, shared with the other MisterCreators programs
+  button(W - 48 - 62, 4, 56, 30, string.upper(lang), function()
+    lang = (lang == "de") and "en" or "de"
+    saveLang()
+  end)
   if not hasUpdater() then
     drawNoBridge()
     return

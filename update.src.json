@@ -1,5 +1,12 @@
 {
- "id": "updatecenter", "name": "MC Update Center", "version": "1.0",
+ "id": "updatecenter",
+ "name": "MC Update Center",
+ "version": "1.1",
  "detect": "/SCRIPTS/TOOLS/MCUpdate.lua",
- "files": [{"src": "SCRIPTS/TOOLS/MCUpdate.lua", "dst": "/SCRIPTS/TOOLS/"}]
+ "files": [
+  {
+   "src": "SCRIPTS/TOOLS/MCUpdate.lua",
+   "dst": "/SCRIPTS/TOOLS/"
+  }
+ ]
 }
