@@ -1,13 +1,18 @@
--- MC Update Center v1.3 for EdgeTX (Flysky Paladin PL18 / PL18EV)
--- Installs and updates all MisterCreators Custom MOCs projects from GitHub
+-- MC Update Center v2.0 for EdgeTX (Flysky Paladin PL18 / PL18EV)
+-- App store for all MisterCreators Custom MOCs projects on GitHub
 -- (Brick Connect, LightPad, ModelShare, PortFinder, ... and the MC Brick Bridge
 -- firmware). The MC Brick Bridge (2.8 or newer) connects to the home WLAN,
 -- downloads the files and sends them over CRSF; this tool writes them to the
 -- SD card. Files are written as <name>.mcu first and only replace the old file
 -- when they arrived completely.
 --
+-- "My apps": installed apps, update, uninstall. "Store": apps not installed yet.
+-- App page: README of the repository with its pictures (bridge 2.10), install /
+-- update / uninstall. Pictures are cached on the SD card while the page is open.
+--
 -- WLAN screen: search networks, connect with password, saved networks
--- (connect / delete). Installed versions: /SCRIPTS/TOOLS/MCUpdate/installed.txt
+-- (connect / delete). Installed versions: /SCRIPTS/TOOLS/MCUpdate/installed.txt,
+-- installed files per app: /SCRIPTS/TOOLS/MCUpdate/files/<id>.txt
 --
 -- by MisterCreators Custom MOCs - mistercreator.de
 --
@@ -16,7 +21,7 @@
 local toolName = "TNS|MC Update Center|TNE"
 
 local APP_NAME = "MC Update Center"
-local VERSION  = "v1.3"
+local VERSION  = "v2.0"
 
 local FRAME       = 0x8C
 local ADDR_MODULE = 0xEE
@@ -25,6 +30,10 @@ local REG_DIR     = "/SCRIPTS/TOOLS/MCUpdate"
 local REG_FILE    = REG_DIR .. "/installed.txt"
 local LANG_FILE   = "/SCRIPTS/mclang.txt"                       -- language of all MisterCreators programs
 local CFG_FILE    = "/SCRIPTS/TOOLS/BrickConnect/config.txt"   -- older place (Brick Connect up to 2.5)
+local FILES_DIR   = REG_DIR .. "/files"
+local CACHE_DIR   = REG_DIR .. "/cache"
+local DESC_FILE   = REG_DIR .. "/desc.txt"
+local VIEW_F      = 0xFE     -- "file" number of README text / pictures on the bridge
 local PER_PAGE    = 4
 -- Data frames per request. EdgeTX keeps only 256 bytes of CRSF frames for Lua between
 -- two runs of the script: 4 frames of 48 data bytes (58 bytes each) fit, a 5th is dropped.
@@ -64,6 +73,16 @@ local TXT = {
     E1 = "kein WLAN", E2 = "GitHub nicht erreichbar", E3 = "Datei fehlerhaft", E4 = "zu groß",
     E5 = "Download beschädigt", E6 = "Flash-Fehler", E7 = "Bridge beschäftigt", E8 = "zu wenig Speicher",
     E9 = "abgebrochen",
+    myApps = "Meine Apps", store = "Store", toApp = "Zur App", remove = "Entfernen",
+    uninstall = "Deinstallieren", reinstall = "Neu installieren",
+    noApps = "Noch keine Apps installiert. Schau in den Store.", allInstalled = "Alle Apps sind installiert.",
+    readmeLoad = "Lade Beschreibung …", readmeErr = "Beschreibung nicht verfügbar (%s)",
+    needStore = "Beschreibung und Bilder brauchen Bridge 2.10.",
+    uninstQ = "%s deinstallieren?", uninstQ2 = "%d Dateien werden gelöscht.",
+    uninstQ3 = "Eigene Einstellungen (z. B. configs.lua) bleiben.",
+    uninstDone = "%s ist deinstalliert.", filesLoad = "Lade Dateiliste …",
+    installedV = "installiert %s", size = "Größe", picture = "Bild",
+    noUninst = "Nicht deinstallierbar", yes = "Ja, löschen",
   },
   en = {
     sub = "Updates from GitHub through the MC Brick Bridge",
@@ -91,6 +110,16 @@ local TXT = {
     E1 = "no WLAN", E2 = "GitHub not reachable", E3 = "file damaged", E4 = "too big",
     E5 = "download damaged", E6 = "flash error", E7 = "bridge busy", E8 = "not enough memory",
     E9 = "cancelled",
+    myApps = "My apps", store = "Store", toApp = "Open", remove = "Remove",
+    uninstall = "Uninstall", reinstall = "Reinstall",
+    noApps = "No apps installed yet. Have a look in the store.", allInstalled = "All apps are installed.",
+    readmeLoad = "Loading description …", readmeErr = "Description not available (%s)",
+    needStore = "Description and pictures need bridge 2.10.",
+    uninstQ = "Uninstall %s?", uninstQ2 = "%d files will be deleted.",
+    uninstQ3 = "Your own settings (e.g. configs.lua) stay.",
+    uninstDone = "%s is uninstalled.", filesLoad = "Loading file list …",
+    installedV = "installed %s", size = "Size", picture = "Picture",
+    noUninst = "Can't be uninstalled", yes = "Yes, delete",
   },
 }
 
@@ -100,7 +129,7 @@ local TXT = {
 local W, H
 local C = {}
 local lang = "de"
-local screen = "main"      -- main | wifi | scan | kbd | work | bridgeq
+local screen = "main"      -- main | wifi | scan | kbd | work | app | uninst
 local buttons = {}
 local exitReq = false
 local page = 0
@@ -120,6 +149,15 @@ local registry = {}        -- id -> version
 local kbd = { text = "", shift = false, sym = false, show = false, ssid = "" }
 local lastPoll = 0
 local radioName = ""       -- "pl18ev", "pl18", ...
+local tab = "mine"         -- main screen: "mine" (installed apps) or "store"
+local listScroll = { mine = 0, store = 0 }
+local app = nil            -- open app page
+local view = nil           -- running store request on the bridge (README / picture / file list)
+local vdl = nil            -- running data transfer of README text / picture
+local uninst = nil         -- uninstall dialog
+local descCache = {}       -- id -> short description (kept between sessions)
+local descDirty = false
+local viewCancel           -- (store section)
 
 -- installation
 local job = nil            -- { list = {pkg idx...}, pos, phase, ... }
@@ -193,6 +231,39 @@ local function kb(n)
   return string.format("%d KB", math.floor(n / 1024 + 0.5))
 end
 
+-- width of a text in pixels (lcd.sizeText where available)
+local function textW(s, fl)
+  if lcd.sizeText then
+    local w = lcd.sizeText(s, fl or 0)
+    if w then return w end
+  end
+  local cw = 9
+  if fl and bit32.band(fl, SMLSIZE) ~= 0 then cw = 7 elseif fl and bit32.band(fl, MIDSIZE) ~= 0 then cw = 13 end
+  return #s * cw
+end
+
+-- text cut to a width, with "…" (results are kept: called every frame)
+local fitCache = {}
+local function fit(s, w, fl)
+  if not s or s == "" then return "" end
+  local key = s .. "\1" .. w .. "\1" .. (fl or 0)
+  local r = fitCache[key]
+  if r then return r end
+  r = s
+  if textW(s, fl) > w then
+    local n = #s
+    while n > 1 do
+      n = n - 1
+      -- not in the middle of an UTF-8 character
+      while n > 1 and bit32.band(string.byte(s, n + 1) or 0, 0xC0) == 0x80 do n = n - 1 end
+      r = string.sub(s, 1, n) .. "…"
+      if textW(r, fl) <= w then break end
+    end
+  end
+  fitCache[key] = r
+  return r
+end
+
 ---------------------------------------------------------------------
 -- Files on the SD card
 ---------------------------------------------------------------------
@@ -226,6 +297,52 @@ local function saveRegistry()
   if not f then return end
   for k, v in pairs(registry) do io.write(f, k, "=", v, "\n") end
   io.close(f)
+end
+
+local function loadDesc()
+  local f = io.open(DESC_FILE, "r")
+  if not f then return end
+  local txt = io.read(f, 4096) or ""
+  io.close(f)
+  for line in string.gmatch(txt, "[^\n]+") do
+    local k, v = string.match(line, "^([^=]+)=(.*)$")
+    if k then descCache[k] = v end
+  end
+end
+
+local function saveDesc()
+  mkdirs(REG_DIR)
+  local f = io.open(DESC_FILE, "w")
+  if not f then return end
+  for k, v in pairs(descCache) do io.write(f, k, "=", v, "\n") end
+  io.close(f)
+  descDirty = false
+end
+
+-- files an app put on the SD card: "opt|dst" per line
+local function saveFileList(id, list)
+  mkdirs(FILES_DIR)
+  local f = io.open(FILES_DIR .. "/" .. id .. ".txt", "w")
+  if not f then return end
+  for i = 1, #list do io.write(f, list[i], "\n") end
+  io.close(f)
+end
+
+local function loadFileList(id)
+  local f = io.open(FILES_DIR .. "/" .. id .. ".txt", "r")
+  if not f then return nil end
+  local txt = ""
+  repeat
+    local part = io.read(f, 1024)
+    if part and #part > 0 then txt = txt .. part end
+  until not part or #part == 0
+  io.close(f)
+  local list = {}
+  for line in string.gmatch(txt, "[^\n]+") do
+    local o, d = string.match(line, "^(%d)|(.+)$")
+    if d then list[#list + 1] = { opt = tonumber(o), dst = d } end
+  end
+  return list
 end
 
 local function loadLang()
@@ -278,10 +395,12 @@ local function sendStr(cmd, field, s)
 end
 
 local function hasUpdater() return bridge.ok and bridge.info and bit32.band(bridge.features or 0, 2) ~= 0 end
+local function hasStore() return hasUpdater() and bit32.band(bridge.features or 0, 8) ~= 0 end
 
 local function errTxt(e) return T("E" .. tostring(e)) end
 
 local handleData   -- file data (installation)
+local viewFrame    -- answers to the store requests 0x6B / 0x6C / 0x6D
 
 refreshSaved = function()
   saved = {}
@@ -294,7 +413,11 @@ local function handleFrame(d)
   bridge.lastRx = getTime()
   local cmd = d[3]
   if cmd == 0xE7 then
-    if handleData then handleData(d) end
+    if d[4] == VIEW_F then
+      if vdl then vdl.onData(d) end
+    elseif handleData then
+      handleData(d)
+    end
     return
   end
   cmd = cmd - 0x80
@@ -344,8 +467,22 @@ local function handleFrame(d)
     local i, w = d[4], d[5]
     local p = pkgs[(i or 0) + 1]
     if p then
-      if w == 0 then p.detect = cstr(d, 6) elseif w == 1 then p.note = cstr(d, 6) else p.radio = cstr(d, 6) end
+      if w == 0 then p.detect = cstr(d, 6)
+      elseif w == 1 then p.note = cstr(d, 6)
+      elseif w == 2 then p.radio = cstr(d, 6)
+      elseif w == 3 and hasStore() then
+        -- short description in pieces of 48 bytes
+        p.dparts = p.dparts or {}
+        p.dparts[d[6] or 0] = cstr(d, 7)
+        local ds = (p.dparts[0] or "") .. (p.dparts[48] or "")
+        if ds ~= "" and descCache[p.id] ~= ds then
+          descCache[p.id] = ds
+          descDirty = true
+        end
+      end
     end
+  elseif cmd == 0x6B or cmd == 0x6C or cmd == 0x6D then
+    if viewFrame then viewFrame(cmd, d) end
   elseif job and job.onFrame then
     job.onFrame(cmd, d)
   end
@@ -370,7 +507,7 @@ local function commRx()
   end
   -- WLAN state (also keeps the home WLAN of the bridge on)
   -- not while file data flows: the answer would take the room of a data frame (EdgeTX keeps 256 bytes)
-  local streaming = job and job.phase == "data"
+  local streaming = (job and job.phase == "data") or vdl ~= nil
   if bridge.info and hasUpdater() and not streaming and t - lastPoll > (job and 150 or 50) and not queueHas(0x50) and #queue < 4 then
     send(0x50)
     if screen == "main" and check.state == 1 then send(0x61) end
@@ -427,6 +564,10 @@ local function fetchPkgs()
     send(0x63, { i, 0 })
     send(0x63, { i, 1 })
     send(0x63, { i, 2 })
+    if hasStore() then
+      send(0x63, { i, 3, 0 })
+      send(0x63, { i, 3, 48 })
+    end
   end
 end
 
@@ -447,6 +588,7 @@ local function nextPackage()
     return
   end
   job.pkg = p
+  job.written = {}
   job.phase = "prep"
   job.prepState = 1
   job.file = 0
@@ -465,20 +607,37 @@ local function startFile()
   send(0x66, { job.file })
 end
 
+-- all files of the package are on the SD card
+local function pkgDone()
+  local p = job.pkg
+  registry[p.id] = p.version
+  saveRegistry()
+  -- what was written, for uninstalling (files of an older version stay in the list)
+  local old = loadFileList(p.id) or {}
+  local seen, list = {}, {}
+  for _, e in ipairs(job.written) do
+    if not seen[e] then seen[e] = true; list[#list + 1] = e end
+  end
+  for _, e in ipairs(old) do
+    local line = e.opt .. "|" .. e.dst
+    if not seen[line] then seen[line] = true; list[#list + 1] = line end
+  end
+  saveFileList(p.id, list)
+  if p.id == "updatecenter" then job.selfUpdated = true end
+  job.lastName = p.name
+  nextPackage()
+end
+
 local function fileDone()
   closeFile()
   local fi = job.fileInfo
   local tmp = fi.dst .. ".mcu"
   if exists(fi.dst) then del(fi.dst) end
   rename(tmp, fi.dst)
+  job.written[#job.written + 1] = (fi.opt or 0) .. "|" .. fi.dst
   job.file = job.file + 1
   if job.file >= job.nfiles then
-    local p = job.pkg
-    registry[p.id] = p.version
-    saveRegistry()
-    if p.id == "updatecenter" then job.selfUpdated = true end
-    job.lastName = p.name
-    nextPackage()
+    pkgDone()
   else
     startFile()
   end
@@ -523,7 +682,11 @@ end
 local function jobFrame(cmd, d)
   if not job then return end
   if cmd == 0x64 then
-    if s8(d[4]) < 0 then finishJob(errTxt(7)) end
+    if s8(d[4]) < 0 then
+      -- bridge still busy (a picture of the store page): ask again for a few seconds
+      job.busyTries = (job.busyTries or 0) + 1
+      if job.busyTries > 15 then finishJob(errTxt(7)) else job.retryPrep = getTime() + 50 end
+    end
   elseif cmd == 0x65 then
     job.prepState, job.prepErr = d[4] or 0, d[5] or 0
     job.dlFile, job.dlNfiles = d[6] or 0, d[7] or 0
@@ -561,10 +724,7 @@ local function jobFrame(cmd, d)
       job.skipped = (job.skipped or 0) + 1
       job.file = job.file + 1
       if job.file >= job.nfiles then
-        registry[job.pkg.id] = job.pkg.version
-        saveRegistry()
-        job.lastName = job.pkg.name
-        nextPackage()
+        pkgDone()
       else
         startFile()
       end
@@ -593,12 +753,14 @@ end
 
 local function startJob(list)
   if #list == 0 then return end
-  job = { list = list, pos = 0, bytes = 0, onFrame = jobFrame }
+  viewCancel()               -- a picture of the store page must not block the download
+  job = { list = list, pos = 0, bytes = 0, onFrame = jobFrame, back = (screen == "app") and "app" or "main" }
   screen = "work"
   nextPackage()
 end
 
 local function cancelJob()
+  local back = job and job.back or "main"
   if job then
     closeFile()
     if job.fileInfo then del(job.fileInfo.dst .. ".mcu") end
@@ -606,13 +768,16 @@ local function cancelJob()
     handleData = nil
   end
   job = nil
-  screen = "main"
+  screen = (back == "app" and app) and "app" or "main"
 end
 
 local function jobTick()
   if not job then return end
   local t = getTime()
-  if job.phase == "prep" and t - job.lastAsk > 40 and not queueHas(0x65) then
+  if job.phase == "prep" and job.retryPrep and t >= job.retryPrep then
+    job.retryPrep = nil
+    send(0x64, { job.pkg.idx })
+  elseif job.phase == "prep" and not job.retryPrep and t - job.lastAsk > 40 and not queueHas(0x65) then
     send(0x65)
     job.lastAsk = t
   elseif job.phase == "fileinfo" and t - job.lastAsk > 60 and not queueHas(0x66) then
@@ -711,6 +876,456 @@ local function openWifi()
   refreshSaved()
 end
 
+local function scrollBar(y0, h, contentH, scroll)
+  if contentH <= h then return end
+  local bh = math.max(20, h * h / contentH)
+  local by = y0 + (h - bh) * scroll / (contentH - h)
+  rect(W - 5, y0, 3, h, C.bar)
+  rect(W - 5, by, 3, bh, C.text)
+end
+
+---------------------------------------------------------------------
+-- Store: requests to the bridge (README, pictures, file list)
+---------------------------------------------------------------------
+-- data of README / picture: blocks of 4 frames like the file data (see CHUNKS_MAX)
+local function vdlRequest()
+  local a = { VIEW_F }
+  put32(a, vdl.off)
+  if vdl.gap or (vdl.reqEnd and vdl.off < vdl.reqEnd) then
+    vdl.chunks = math.max(CHUNKS_MIN, vdl.chunks - 1)
+  elseif vdl.reqEnd then
+    vdl.okRuns = vdl.okRuns + 1
+    if vdl.okRuns >= 20 then vdl.chunks = math.min(CHUNKS_MAX, vdl.chunks + 1); vdl.okRuns = 0 end
+  end
+  vdl.gap = false
+  a[#a + 1] = vdl.chunks
+  table.insert(queue, 1, { ADDR_MODULE, ADDR_RADIO, 0x67, unpack(a) })
+  vdl.reqAt = getTime()
+  vdl.reqEnd = vdl.off + vdl.chunks * 48
+end
+
+local function vdlStart(size, sink, done)
+  vdl = { size = size, off = 0, chunks = CHUNKS_MAX, okRuns = 0, sink = sink, done = done }
+  vdl.onData = function(d)
+    local off = u32(d, 5)
+    if off ~= vdl.off then
+      if off > vdl.off then vdl.gap = true end
+      return
+    end
+    local n = #d - 8
+    if n <= 0 then return end
+    vdl.sink(string.char(unpack(d, 9, #d)))
+    vdl.off = vdl.off + n
+    if vdl.off >= vdl.size then
+      local f = vdl.done
+      vdl = nil
+      f(true)
+    end
+  end
+  if size <= 0 then
+    vdl = nil
+    done(true)
+    return
+  end
+  vdlRequest()
+end
+
+local function vdlTick()
+  if vdl and (vdl.off >= vdl.reqEnd or vdl.gap or getTime() - vdl.reqAt > DATA_RETRY) and not queueHas(0x67) then
+    vdlRequest()
+  end
+end
+
+-- one request at a time: what 0 README, 1 picture (path), 2 file list
+-- onReady(size, files) when the bridge has it, onError(text)
+local function viewStart(p, what, path, onReady, onError)
+  local a = { p.idx, what, lang == "de" and 1 or 0 }
+  if path then for i = 1, #path do a[#a + 1] = string.byte(path, i) end end
+  view = { a = a, stage = "start", at = 0, onReady = onReady, onError = onError, tries = 0 }
+end
+
+viewCancel = function()
+  if view or vdl then send(0x69) end
+  view = nil
+  vdl = nil
+end
+
+viewFrame = function(cmd, d)
+  if not view then return end
+  if cmd == 0x6B then
+    if s8(d[4]) < 0 then
+      -- bridge busy (still searching): ask again in a moment
+      view.stage = "start"
+      view.at = getTime() + 100
+    else
+      view.stage = "wait"
+      view.at = getTime() + 20
+    end
+  elseif cmd == 0x6C and view.stage == "wait" then
+    local st = d[4] or 0
+    if st == 2 then
+      local v = view
+      view = nil
+      v.onReady(u32(d, 6), d[10] or 0)
+    elseif st == 3 then
+      local http = (d[11] or 0) + (d[12] or 0) * 256
+      if http >= 32768 then http = http - 65536 end
+      local why = errTxt(d[5] or 0)
+      if (d[5] or 0) == 2 then why = (http > 0) and ("HTTP " .. http) or T("noConn") end
+      local v = view
+      view = nil
+      v.onError(why)
+    end
+  elseif cmd == 0x6D and view.onFile then
+    view.onFile(d)
+  end
+end
+
+local function viewTick()
+  if not view then return end
+  local t = getTime()
+  if view.stage == "start" and t >= view.at and not queueHas(0x6B) then
+    send(0x6B, view.a)
+    view.stage = "sent"
+    view.at = t + 150
+  elseif view.stage == "sent" and t >= view.at then
+    view.stage = "start"            -- no answer: again
+  elseif view.stage == "wait" and t >= view.at and not queueHas(0x6C) then
+    send(0x6C)
+    view.at = t + 30
+  elseif view.stage == "files" and t >= view.at and uninst and not queueHas(0x6D) then
+    -- file list entries that did not come: ask again
+    for f = 0, (uninst.need or 0) - 1 do
+      if not uninst.list[f + 1] then send(0x6D, { f }) end
+    end
+    view.at = t + 100
+  end
+end
+
+---------------------------------------------------------------------
+-- App page: README as text with pictures
+---------------------------------------------------------------------
+local CW         -- width of the text column
+local VIEW_Y = 118
+local FONT = {}  -- kind -> { flags, line height, indent, color key }
+
+local function setupFonts()
+  CW = W - 30
+  FONT["1"] = { MIDSIZE, 34, 0, "white" }
+  FONT["2"] = { 0, 26, 0, "accent" }
+  FONT["3"] = { 0, 24, 0, "white" }
+  FONT.p    = { SMLSIZE, 18, 0, "read" }
+  FONT.l    = { SMLSIZE, 18, 14, "read" }
+  FONT.n    = { SMLSIZE, 18, 6, "read" }
+  FONT.q    = { SMLSIZE, 18, 14, "text" }
+  FONT.c    = { SMLSIZE, 17, 8, "on" }
+  FONT.t    = { SMLSIZE, 18, 0, "text" }
+end
+
+local function addItem(it)
+  local a = app
+  it.y = a.contentH
+  a.items[#a.items + 1] = it
+  a.contentH = a.contentH + it.h
+end
+
+-- word wrap; long words are cut
+local function wrapInto(kind, s)
+  local f = FONT[kind] or FONT.p
+  local fl, lh, ind = f[1], f[2], f[3]
+  local maxw = CW - ind
+  local first = true
+  local line = ""
+  local function out(txt)
+    local x = ind
+    if kind == "l" then txt = (first and "• " or "   ") .. txt end
+    addItem({ k = kind, s = txt, h = lh, x = x, fl = fl, col = f[4] })
+    first = false
+  end
+  for word in string.gmatch(s, "%S+") do
+    local try = (line == "") and word or (line .. " " .. word)
+    if textW(try, fl) <= maxw then
+      line = try
+    else
+      if line ~= "" then out(line) end
+      line = word
+      while textW(line, fl) > maxw and #line > 1 do
+        local n = #line
+        while n > 1 and textW(string.sub(line, 1, n), fl) > maxw do n = n - 4 end
+        if n < 1 then n = 1 end
+        out(string.sub(line, 1, n))
+        line = string.sub(line, n + 1)
+      end
+    end
+  end
+  if line ~= "" then out(line) end
+end
+
+local function flushPara()
+  local a = app
+  if a.para then
+    wrapInto(a.paraKind, a.para)
+    a.para = nil
+  end
+end
+
+-- lines of the converted README (kind byte + text), a few per run (EdgeTX limits the run time)
+local function layoutTick()
+  local a = app
+  if not a or a.phase ~= "layout" then return end
+  for _ = 1, 25 do
+    local s, e = string.find(a.src, "\n", a.pos, true)
+    if not s then
+      flushPara()
+      a.phase = "ready"
+      a.src = nil
+      return
+    end
+    local line = string.sub(a.src, a.pos, s - 1)
+    a.pos = e + 1
+    local k, txt = string.sub(line, 1, 1), string.sub(line, 2)
+    if k == "p" and a.para then
+      -- next line of the same paragraph or list item
+      a.para = a.para .. " " .. txt
+    elseif k == "p" or k == "l" or k == "n" or k == "q" then
+      flushPara()
+      a.para = txt
+      a.paraKind = k
+    else
+      flushPara()
+      if k == "b" then
+        addItem({ k = "b", h = 8 })
+      elseif k == "r" then
+        addItem({ k = "r", h = 14 })
+      elseif k == "i" then
+        a.nimg = a.nimg + 1
+        addItem({ k = "i", path = txt, h = 120, n = a.nimg })
+      elseif k == "c" then
+        local f = FONT.c
+        addItem({ k = "c", s = fit(txt, CW - f[3], f[1]), h = f[2], x = f[3], fl = f[1], col = f[4] })
+      elseif FONT[k] then
+        if k == "1" or k == "2" or k == "3" then addItem({ k = "b", h = 6 }) end
+        wrapInto(k, txt)
+      end
+    end
+  end
+end
+
+local function imgFile(it)
+  local ext = string.match(string.lower(it.path), "%.(%a+)$") or "png"
+  if ext == "jpeg" then ext = "jpg" end
+  return CACHE_DIR .. "/" .. it.n .. "." .. ext
+end
+
+-- a picture changes its height: everything below moves
+local function setItemH(it, h)
+  local a = app
+  local d = h - it.h
+  if d == 0 then return end
+  it.h = h
+  local after = false
+  for i = 1, #a.items do
+    local x = a.items[i]
+    if after then x.y = x.y + d end
+    if x == it then after = true end
+  end
+  a.contentH = a.contentH + d
+  -- picture above the visible part: keep the view where it is
+  if it.y < a.scroll then a.scroll = a.scroll + d end
+end
+
+-- open the cached picture and scale it to the column width
+local function showImg(it)
+  if not Bitmap then it.failed = true return end
+  local bmp = Bitmap.open(imgFile(it))
+  if not bmp then it.failed = true return end
+  local w, h = Bitmap.getSize(bmp)
+  if not w or w == 0 then it.failed = true return end
+  if w > CW then
+    local nh = math.floor(h * CW / w)
+    local small = Bitmap.resize(bmp, CW, nh)
+    bmp = nil
+    collectgarbage()
+    if not small then it.failed = true return end
+    it.bmp, it.bw, it.bh = small, CW, nh
+  else
+    it.bmp, it.bw, it.bh = bmp, w, h
+  end
+  setItemH(it, it.bh + 8)
+end
+
+local function loadImg(it)
+  mkdirs(CACHE_DIR)
+  local fh = io.open(imgFile(it) .. ".mcu", "w")
+  if not fh then it.failed = true return end
+  it.loading = true
+  viewStart(app.p, 1, it.path, function(size)
+    it.size = size
+    vdlStart(size, function(chunk) io.write(fh, chunk) end, function()
+      io.close(fh)
+      if exists(imgFile(it)) then del(imgFile(it)) end
+      rename(imgFile(it) .. ".mcu", imgFile(it))
+      it.loading = false
+      it.cached = true
+      showImg(it)
+    end)
+  end, function(why)
+    io.close(fh)
+    del(imgFile(it) .. ".mcu")
+    it.loading = false
+    it.failed = true
+    it.why = why
+  end)
+end
+
+-- pictures: load the next one that is (nearly) visible, free the ones far away
+local function imgTick()
+  local a = app
+  if not a or not a.items then return end
+  local viewH = H - VIEW_Y
+  local top, bot = a.scroll - 60, a.scroll + viewH + 120
+  local busy = view or vdl or a.phase == "readme"
+  local loaded = 0
+  for i = 1, #a.items do
+    local it = a.items[i]
+    if it.k == "i" then
+      local near = it.y + it.h >= top and it.y <= bot
+      if it.bmp then
+        loaded = loaded + 1
+        if it.y + it.h < a.scroll - 2 * viewH or it.y > a.scroll + 3 * viewH then
+          it.bmp = nil          -- far away: free, the file stays in the cache
+          collectgarbage()
+        end
+      elseif near and not it.failed and not it.loading and not busy then
+        if it.cached then
+          showImg(it)
+        elseif #it.path > 54 then
+          it.failed = true       -- path too long for one request
+        else
+          loadImg(it)
+          busy = true
+        end
+      end
+    end
+  end
+end
+
+local function closeApp()
+  viewCancel()
+  if app and app.items then
+    for i = 1, #app.items do
+      local it = app.items[i]
+      it.bmp = nil
+      if it.k == "i" and it.n then
+        del(imgFile(it))
+        del(imgFile(it) .. ".mcu")
+      end
+    end
+  end
+  app = nil
+  collectgarbage()
+  screen = "main"
+end
+
+local openApp = function(p)
+  app = { p = p, items = {}, contentH = 0, scroll = 0, nimg = 0, pos = 1 }
+  screen = "app"
+  if not hasStore() then
+    app.phase = "nostore"
+    return
+  end
+  app.phase = "readme"
+  local parts = {}
+  viewStart(p, 0, nil, function(size)
+    app.size = size
+    vdlStart(size, function(chunk) parts[#parts + 1] = chunk end, function()
+      app.src = table.concat(parts)
+      parts = nil
+      app.phase = "layout"
+    end)
+  end, function(why)
+    app.phase = "error"
+    app.why = why
+  end)
+end
+
+---------------------------------------------------------------------
+-- Uninstall
+---------------------------------------------------------------------
+local PROTECTED = { ["/SCRIPTS"] = 1, ["/SCRIPTS/TOOLS"] = 1, ["/SCRIPTS/MIXES"] = 1, ["/SCRIPTS/FUNCTIONS"] = 1,
+  ["/SCRIPTS/TELEMETRY"] = 1, ["/SCRIPTS/RGBLED"] = 1, ["/WIDGETS"] = 1, ["/IMAGES"] = 1, ["/MODELS"] = 1,
+  ["/FIRMWARE"] = 1, ["/SOUNDS"] = 1, ["/THEMES"] = 1, ["/RADIO"] = 1, ["/LOGS"] = 1, ["/SCREENSHOTS"] = 1 }
+
+local function canUninstall(p)
+  return bit32.band(p.flags or 0, 1) == 0 and p.id ~= "updatecenter"
+end
+
+local function doUninstall()
+  local u = uninst
+  local dirs, seen = {}, {}
+  for _, e in ipairs(u.list) do
+    if e.opt ~= 2 then                -- opt 2: settings of the user stay
+      if exists(e.dst) then del(e.dst) end
+      local d = parentOf(e.dst)
+      while d ~= "" and not PROTECTED[d] and not seen[d] do
+        seen[d] = true
+        dirs[#dirs + 1] = d
+        d = parentOf(d)
+      end
+    end
+  end
+  -- empty folders of the app, deepest first (a folder that is not empty stays)
+  table.sort(dirs, function(x, y) return #x > #y end)
+  for _, d in ipairs(dirs) do pcall(del, d) end
+  registry[u.p.id] = nil
+  saveRegistry()
+  del(FILES_DIR .. "/" .. u.p.id .. ".txt")
+  u.phase = "done"
+end
+
+local startUninstall = function(p)
+  if not canUninstall(p) then
+    toastMsg(T("noUninst"))
+    return
+  end
+  uninst = { p = p, back = screen, phase = "files" }
+  screen = "uninst"
+  local list = loadFileList(p.id)
+  if list then
+    uninst.list = list
+    uninst.phase = "ask"
+    return
+  end
+  if not hasStore() then
+    -- older bridge: the files the app is known for (detect file)
+    uninst.list = (p.detect and p.detect ~= "") and { { opt = 0, dst = p.detect } } or {}
+    uninst.phase = "ask"
+    return
+  end
+  -- installed by an older Update Center: the bridge reads the file list from update.json
+  viewStart(p, 2, nil, function(_, n)
+    uninst.list = {}
+    uninst.need = n
+    if n == 0 then uninst.phase = "ask" return end
+    view = { stage = "files", at = getTime() + 100, onReady = function() end, onError = function() end }
+    view.onFile = function(d)
+      local cnt, f = d[4] or 0, d[5] or 0
+      if d[6] and not uninst.list[f + 1] then
+        uninst.list[f + 1] = { opt = d[6], dst = cstr(d, 7) }
+        uninst.got = (uninst.got or 0) + 1
+      end
+      if (uninst.got or 0) >= cnt then
+        view = nil
+        uninst.phase = "ask"
+      end
+    end
+    for f = 0, n - 1 do send(0x6D, { f }) end
+  end, function(why)
+    uninst.phase = "error"
+    uninst.why = why
+  end)
+end
+
 ---------------------------------------------------------------------
 -- Screens
 ---------------------------------------------------------------------
@@ -725,12 +1340,105 @@ local function drawNoBridge()
   end
 end
 
+local LIST_Y, ROW_H = 118, 56
+
+-- my apps: installed (or found on the SD card); store: not installed yet
+local function appLists()
+  local mine, store = {}, {}
+  for i = 1, check.count do
+    local p = pkgs[i]
+    -- packages for another radio (e.g. firmware for the PL18 on a PL18EV) are hidden
+    if p and p.id and p.radio and (p.radio == "" or p.radio == radioName) then
+      if pkgState(p) == 2 then store[#store + 1] = p else mine[#mine + 1] = p end
+    end
+  end
+  return mine, store
+end
+
+local function drawList(list, by)
+  local viewH = by - 4 - LIST_Y
+  local sc = listScroll[tab]
+  local maxS = math.max(0, #list * ROW_H - viewH)
+  if sc > maxS then sc = maxS end
+  if sc < 0 then sc = 0 end
+  listScroll[tab] = sc
+  for k = 1, #list do
+    local p = list[k]
+    local y = LIST_Y + (k - 1) * ROW_H - sc
+    if y > by then break end
+    if y + ROW_H > LIST_Y - ROW_H then
+      local pp = p
+      local vis = y >= LIST_Y - 10 and y + ROW_H - 4 <= by + 10
+      rect(6, y, W - 12, ROW_H - 4, C.bar)
+      if vis then addBtn(6, y, W - 12, ROW_H - 4, function() openApp(pp) end) end
+      local st = pkgState(p)
+      local right = 14
+      if tab == "mine" then
+        -- buttons: [Update] [Open] [Remove]
+        local bx = W - 12
+        if canUninstall(p) then
+          bx = bx - 86
+          if vis then button(bx, y + 11, 80, 30, T("remove"), function() startUninstall(pp) end, "danger", true)
+          else rect(bx, y + 11, 80, 30, C.danger) end
+        end
+        bx = bx - 86
+        if vis then button(bx, y + 11, 80, 30, T("toApp"), function() openApp(pp) end, nil, true)
+        else rect(bx, y + 11, 80, 30, C.btn) end
+        if st == 1 or st == 3 then
+          bx = bx - 86
+          if vis then button(bx, y + 11, 80, 30, T("upd"), function() startJob({ pp }) end, "primary", true)
+          else rect(bx, y + 11, 80, 30, C.accent) end
+        end
+        right = W - bx + 8
+        local iv = installed(p)
+        local info
+        if st == 3 then info = T("unknown") .. "  →  " .. p.version
+        elseif st == 1 then info = iv .. "  →  " .. p.version
+        else info = p.version .. "  ·  " .. T("current") end
+        text(14, y + 6, fit(p.name, W - right - 14, 0), C.white)
+        text(14, y + 28, fit(info, W - right - 14, SMLSIZE), SMLSIZE + (st == 1 and C.accent or C.text))
+      else
+        local bx = W - 12 - 104
+        if vis then button(bx, y + 11, 98, 30, T("inst"), function() startJob({ pp }) end, "on", true)
+        else rect(bx, y + 11, 98, 30, C.on) end
+        right = W - bx + 8
+        text(14, y + 4, fit(p.name, W - right - 14, 0), C.white)
+        local ds = descCache[p.id]
+        if not ds or ds == "" then ds = p.version .. "  ·  " .. kb(p.size or 0) end
+        text(14, y + 28, fit(ds, W - right - 14, SMLSIZE), SMLSIZE + C.text)
+      end
+    end
+  end
+  scrollBar(LIST_Y, viewH, #list * ROW_H, sc)
+end
+
 local function drawMain()
+  local by = H - 54
+  local mine, store = {}, {}
+  local ready = hasUpdater() and wifi.state == 3 and check.state == 2
+  if ready then
+    if pkgCount < 0 and not fetchPkgsPending then
+      fetchPkgs()
+      fetchPkgsPending = true
+    end
+    mine, store = appLists()
+    -- the list first: the head and the bottom bar are drawn over it
+    if tab == "mine" then
+      if #mine == 0 and check.count > 0 then text(W / 2, LIST_Y + 30, T("noApps"), CENTER + SMLSIZE + C.text) end
+      drawList(mine, by)
+    else
+      if #store == 0 and check.count > 0 then text(W / 2, LIST_Y + 30, T("allInstalled"), CENTER + SMLSIZE + C.text) end
+      drawList(store, by)
+    end
+    rect(0, 38, W, LIST_Y - 38, C.bg)
+  end
+
   titleBar(APP_NAME, nil, T("sub") .. "  " .. VERSION)
   -- language switch DE / EN, shared with the other MisterCreators programs
   button(W - 48 - 62, 4, 56, 30, string.upper(lang), function()
     lang = (lang == "de") and "en" or "de"
     saveLang()
+    fitCache = {}
   end)
   if not hasUpdater() then
     drawNoBridge()
@@ -740,12 +1448,11 @@ local function drawMain()
   local wt, wc = wifiText()
   rect(6, 44, W - 12, 34, C.bar)
   rect(6, 44, 5, 34, wc)
-  text(20, 52, wt, C.white)
+  text(20, 52, fit(wt, W - 250, 0), C.white)
   if wifi.state == 3 then rssiBars(W - 130, 52, wifi.rssi) end
   button(W - 104, 48, 92, 26, T("wlan"), openWifi, nil, true)
 
-  local by = bottomBar()
-  local y0 = 84
+  bottomBar()
   if wifi.state ~= 3 then
     text(W / 2, 130, T("needWlan"), CENTER + C.white)
     text(W / 2, 156, T("needWlan2"), CENTER + SMLSIZE + C.text)
@@ -756,55 +1463,32 @@ local function drawMain()
     elseif check.state == 3 then
       text(W / 2, 140, string.format(T("errCheck"), errTxt(check.err)), CENTER + C.danger)
     elseif check.state == 2 then
-      if pkgCount < 0 and not fetchPkgsPending then
-        fetchPkgs()
-        fetchPkgsPending = true
-      end
-      local list = {}
-      for i = 1, check.count do
-        local p = pkgs[i]
-        -- packages for another radio (e.g. firmware for the PL18 on a PL18EV) are hidden
-        if p and p.id and p.radio and (p.radio == "" or p.radio == radioName) then list[#list + 1] = p end
-      end
-      if check.count == 0 then
-        text(W / 2, 140, T("none"), CENTER + C.text)
-      end
-      local first = page * PER_PAGE
-      for k = 1, PER_PAGE do
-        local p = list[first + k]
-        if not p then break end
-        local y = y0 + (k - 1) * 40
-        rect(6, y, W - 12, 36, C.bar)
-        local st = pkgState(p)
-        text(14, y + 2, p.name, C.white)
-        local iv = installed(p)
-        local info
-        if st == 2 then info = T("notInst") .. "  ·  " .. p.version
-        elseif st == 3 then info = T("unknown") .. "  →  " .. p.version
-        elseif st == 1 then info = iv .. "  →  " .. p.version
-        else info = p.version .. "  ·  " .. T("current") end
-        text(14, y + 19, info .. "  ·  " .. kb(p.size), SMLSIZE + (st == 1 and C.accent or C.text))
-        local label, style = T("again"), nil
-        if st == 1 or st == 3 then label, style = T("upd"), "primary"
-        elseif st == 2 then label, style = T("inst"), "on" end
-        local pp = p
-        button(W - 118, y + 5, 106, 26, label, function() startJob({ pp }) end, style, true)
-      end
-      pager(#list, by - 30)
-      -- update all: radio files first, bridge firmware last (it restarts)
+      if check.count == 0 then text(W / 2, 140, T("none"), CENTER + C.text) end
+      -- tabs
+      local tw = (W - 18) / 2
+      local nUpd = 0
       local todo, bridgeP = {}, nil
-      for i = 1, #list do
-        local st = pkgState(list[i])
+      for i = 1, #mine do
+        local st = pkgState(mine[i])
         if st == 1 or st == 3 then
-          if bit32.band(list[i].flags, 1) ~= 0 then bridgeP = list[i] else todo[#todo + 1] = list[i] end
+          nUpd = nUpd + 1
+          if bit32.band(mine[i].flags, 1) ~= 0 then bridgeP = mine[i] else todo[#todo + 1] = mine[i] end
         end
       end
-      if bridgeP then todo[#todo + 1] = bridgeP end
+      if bridgeP then todo[#todo + 1] = bridgeP end   -- bridge firmware last (it restarts)
+      button(6, 82, tw, 32, T("myApps") .. " (" .. #mine .. ")" .. (nUpd > 0 and ("  ·  " .. nUpd .. " " .. T("upd")) or ""),
+             function() tab = "mine" end, tab == "mine" and "primary" or nil, true)
+      button(12 + tw, 82, tw, 32, T("store") .. " (" .. #store .. ")",
+             function() tab = "store" end, tab == "store" and "primary" or nil, true)
       local bw = (W - 18) / 2
-      button(6, by + 7, bw, 40, T("check"), startCheck)
-      button(12 + bw, by + 7, bw, 40, T("updateAll") .. (#todo > 0 and (" (" .. #todo .. ")") or ""),
-             function() startJob(todo) end, #todo > 0 and "primary" or "off")
-      drawToast(by - 64)
+      if tab == "mine" then
+        button(6, by + 7, bw, 40, T("check"), startCheck)
+        button(12 + bw, by + 7, bw, 40, T("updateAll") .. (#todo > 0 and (" (" .. #todo .. ")") or ""),
+               function() startJob(todo) end, #todo > 0 and "primary" or "off")
+      else
+        button(6, by + 7, W - 12, 40, T("check"), startCheck)
+      end
+      drawToast(by - 34)
       return
     end
   end
@@ -998,7 +1682,10 @@ local function drawWork()
     text(W / 2, 108, T("bridgeQ2"), CENTER + SMLSIZE + C.text)
     if p.note and p.note ~= "" then text(W / 2, 132, p.note, CENTER + SMLSIZE + C.text) end
     local bw = (W - 18) / 2
-    button(6, by + 7, bw, 40, T("later"), function() job = nil screen = "main" end)
+    button(6, by + 7, bw, 40, T("later"), function()
+      screen = (job.back == "app" and app) and "app" or "main"
+      job = nil
+    end)
     button(12 + bw, by + 7, bw, 40, T("install"), function() send(0x6A) end, "primary")
     return
   elseif job.phase == "restart" then
@@ -1025,12 +1712,129 @@ local function drawWork()
       text(W / 2, 164, T("note") .. ": " .. job.pkg.note, CENTER + SMLSIZE + C.text)
     end
     button(6, by + 7, W - 12, 40, T("close"), function()
+      screen = (job.back == "app" and app) and "app" or "main"
       job = nil
-      screen = "main"
     end, "primary")
     return
   end
   button(6, by + 7, W - 12, 40, T("cancel"), cancelJob, "danger")
+end
+
+---------------------------------------------------------------------
+-- Store screens
+---------------------------------------------------------------------
+local function actionFor(p)
+  local st = pkgState(p)
+  if st == 2 then return T("inst"), "on" end
+  if st == 1 or st == 3 then return T("upd"), "primary" end
+  return T("reinstall"), nil
+end
+
+local function drawApp()
+  local a = app
+  if not a then screen = "main" return end
+  local p = a.p
+  local viewH = H - VIEW_Y
+  -- content first, the fixed head is drawn over it
+  local maxS = math.max(0, a.contentH - viewH + 10)
+  if a.scroll > maxS then a.scroll = maxS end
+  if a.scroll < 0 then a.scroll = 0 end
+  local x0 = 14
+  if a.phase == "readme" then
+    text(W / 2, VIEW_Y + 40, T("readmeLoad"), CENTER + C.text)
+    if vdl and vdl.size > 0 then
+      progressBar(VIEW_Y + 70, vdl.off, vdl.size)
+    end
+  elseif a.phase == "error" then
+    text(W / 2, VIEW_Y + 40, string.format(T("readmeErr"), a.why or "?"), CENTER + C.text)
+  elseif a.phase == "nostore" then
+    text(W / 2, VIEW_Y + 40, T("needStore"), CENTER + C.text)
+  end
+  for i = 1, #a.items do
+    local it = a.items[i]
+    local y = VIEW_Y + it.y - a.scroll
+    if y > H then break end
+    if y + it.h >= VIEW_Y - 40 then
+      if it.k == "i" then
+        if it.bmp then
+          lcd.drawBitmap(it.bmp, F(x0 + (CW - it.bw) / 2), F(y + 4))
+        else
+          rect(x0, y + 4, CW, it.h - 8, C.bar)
+          local msg = T("picture")
+          if it.failed then msg = msg .. "  ×"
+          elseif it.loading and vdl and vdl.size > 0 then msg = msg .. "  " .. math.floor(100 * vdl.off / vdl.size) .. " %"
+          elseif it.loading then msg = msg .. "  …" end
+          text(x0 + CW / 2, y + it.h / 2 - 8, msg, CENTER + SMLSIZE + C.text)
+        end
+      elseif it.k == "r" then
+        rect(x0, y + 6, CW, 1, C.btn)
+      elseif it.s then
+        if it.k == "q" then rect(x0 + 4, y, 3, it.h, C.btn) end
+        if it.k == "c" then rect(x0, y, CW, it.h, C.bar) end
+        text(x0 + (it.x or 0), y, it.s, (it.fl or 0) + (C[it.col] or C.white))
+      end
+    end
+  end
+  scrollBar(VIEW_Y, viewH, a.contentH + 10, a.scroll)
+
+  -- head: name, versions, buttons
+  rect(0, 38, W, VIEW_Y - 38, C.bg)
+  titleBar(p.name, closeApp)
+  rect(6, 42, W - 12, VIEW_Y - 46, C.bar)
+  local iv = installed(p)
+  local info = p.version .. "  ·  " .. kb(p.size or 0)
+  if iv and iv ~= p.version then info = info .. "  ·  " .. string.format(T("installedV"), iv) end
+  text(14, 46, fit(info, W - 250, SMLSIZE), SMLSIZE + C.text)
+  local ds = descCache[p.id] or ""
+  if ds ~= "" then
+    text(14, 64, fit(ds, W - 250, SMLSIZE), SMLSIZE + C.white)
+  end
+  local label, style = actionFor(p)
+  button(W - 226, 48, 108, 34, label, function() startJob({ p }) end, style, true)
+  if iv and canUninstall(p) then
+    button(W - 112, 48, 100, 34, T("uninstall"), function() startUninstall(p) end, "danger", true)
+  end
+  if p.note and p.note ~= "" then text(14, 88, fit(T("note") .. ": " .. p.note, W - 30, SMLSIZE), SMLSIZE + C.text) end
+  drawToast(H - 34)
+end
+
+local function drawUninst()
+  local u = uninst
+  if not u then screen = "main" return end
+  titleBar(T("uninstall"), function()
+    viewCancel()
+    screen = u.back
+    uninst = nil
+  end)
+  local by = bottomBar()
+  local p = u.p
+  if u.phase == "files" then
+    text(W / 2, 110, T("filesLoad"), CENTER + C.white)
+  elseif u.phase == "error" then
+    text(W / 2, 110, string.format(T("readmeErr"), u.why or "?"), CENTER + C.danger)
+  elseif u.phase == "ask" then
+    local n = 0
+    for _, e in ipairs(u.list) do if e.opt ~= 2 then n = n + 1 end end
+    text(W / 2, 80, string.format(T("uninstQ"), p.name), CENTER + C.white)
+    text(W / 2, 110, string.format(T("uninstQ2"), n), CENTER + SMLSIZE + C.text)
+    text(W / 2, 132, T("uninstQ3"), CENTER + SMLSIZE + C.text)
+    local bw = (W - 18) / 2
+    button(6, by + 7, bw, 40, T("cancel"), function() screen = u.back uninst = nil end)
+    button(12 + bw, by + 7, bw, 40, T("yes"), doUninstall, "danger")
+    return
+  elseif u.phase == "done" then
+    text(W / 2, 100, string.format(T("uninstDone"), p.name), CENTER + C.white)
+    button(6, by + 7, W - 12, 40, T("close"), function()
+      screen = (u.back == "app" and app) and "app" or "main"
+      uninst = nil
+    end, "primary")
+    return
+  end
+  button(6, by + 7, W - 12, 40, T("cancel"), function()
+    viewCancel()
+    screen = u.back
+    uninst = nil
+  end)
 end
 
 ---------------------------------------------------------------------
@@ -1050,17 +1854,42 @@ local function init()
   C.danger  = lcd.RGB(200, 50, 50)
   C.toast   = lcd.RGB(255, 220, 120)
   C.ok      = lcd.RGB(90, 200, 120)
+  C.read    = lcd.RGB(222, 226, 234)
   loadLang()
   loadRegistry()
+  loadDesc()
+  setupFonts()
   local _, radio = getVersion()
   radioName = radio or ""
   send(0x0F)
 end
 
+-- scrolling: finger (slide) or wheel
+local function scrollBy(dy)
+  if screen == "app" and app then
+    app.scroll = app.scroll + dy
+  elseif screen == "main" then
+    listScroll[tab] = listScroll[tab] + dy
+  end
+end
+
 local function run(event, touchState)
+  if event == EVT_TOUCH_SLIDE and touchState and touchState.slideY then
+    scrollBy(-touchState.slideY)
+  elseif event == EVT_VIRTUAL_NEXT or event == EVT_VIRTUAL_NEXT_REPT then
+    scrollBy(screen == "app" and 60 or ROW_H)
+  elseif event == EVT_VIRTUAL_PREV or event == EVT_VIRTUAL_PREV_REPT then
+    scrollBy(screen == "app" and -60 or -ROW_H)
+  end
   if event == EVT_VIRTUAL_EXIT then
     if job and job.phase ~= "done" then
       cancelJob()
+    elseif screen == "app" then
+      closeApp()
+    elseif screen == "uninst" then
+      if uninst and uninst.phase ~= "done" then viewCancel() end
+      screen = (uninst and uninst.back == "app" and app) and "app" or "main"
+      uninst = nil
     elseif screen == "main" then
       exitReq = true
     elseif screen == "kbd" then
@@ -1083,6 +1912,8 @@ local function run(event, touchState)
     end
   end
   if exitReq then
+    if app then closeApp() end
+    if descDirty then saveDesc() end
     -- home WLAN of the bridge off
     local avail = crossfireTelemetryPush()
     if avail then crossfireTelemetryPush(FRAME, { ADDR_MODULE, ADDR_RADIO, 0x58 }) end
@@ -1091,7 +1922,12 @@ local function run(event, touchState)
 
   commRx()
   jobTick()
+  viewTick()
+  vdlTick()
   commTx()
+  layoutTick()
+  if screen == "app" and not job then imgTick() end
+  if descDirty and screen == "main" and check.state == 2 and #queue == 0 then saveDesc() end
   if check.state == 2 and pkgCount < 0 and fetchPkgsPending and #queue == 0 then
     fetchPkgsPending = false     -- answers did not come: ask again
   end
@@ -1104,6 +1940,8 @@ local function run(event, touchState)
   elseif screen == "scan" then drawScan()
   elseif screen == "kbd" then drawKbd()
   elseif screen == "work" then drawWork()
+  elseif screen == "app" then drawApp()
+  elseif screen == "uninst" then drawUninst()
   end
   return 0
 end
