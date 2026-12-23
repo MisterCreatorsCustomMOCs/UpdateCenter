@@ -1,4 +1,4 @@
--- MC Update Center v2.1 for EdgeTX (Flysky Paladin PL18 / PL18EV)
+-- Function Hub (formerly MC Update Center) v2.2 for EdgeTX (Flysky Paladin PL18 / PL18EV)
 -- App store for all MisterCreators Custom MOCs projects on GitHub
 -- (Brick Connect, LightPad, ModelShare, PortFinder, ... and the MC Brick Bridge
 -- firmware). The MC Brick Bridge (2.8 or newer) connects to the home WLAN,
@@ -18,10 +18,10 @@
 --
 -- Install: /SCRIPTS/TOOLS/MCUpdate.lua
 
-local toolName = "TNS|MC Update Center|TNE"
+local toolName = "TNS|Function Hub|TNE"
 
-local APP_NAME = "MC Update Center"
-local VERSION  = "v2.1"
+local APP_NAME = "Function Hub"
+local VERSION  = "v2.2"
 
 local FRAME       = 0x8C
 local ADDR_MODULE = 0xEE
@@ -48,12 +48,13 @@ local unpack      = table.unpack or unpack
 ---------------------------------------------------------------------
 local TXT = {
   de = {
-    sub = "Updates von GitHub über die MC Brick Bridge",
+    sub = "Apps & Updates",
     wlan = "WLAN", noWlan = "Kein WLAN verbunden", connecting = "Verbinde mit %s …",
     connected = "Verbunden: %s", wrongPw = "Falsches Passwort für %s", notFound = "%s nicht in Reichweite",
     failed = "Verbindung zu %s fehlgeschlagen", scanning = "Suche Netzwerke …", wlanOff = "WLAN startet …",
     check = "Suchen", checking = "Suche nach Updates …", updateAll = "Alle aktualisieren",
-    needWlan = "Erst mit einem WLAN verbinden.", needWlan2 = "Oben auf WLAN tippen.",
+    needWlan = "Erst mit einem WLAN verbinden.", needWlan2 = "Oben rechts auf das WLAN-Symbol tippen.", wlanSetup = "WLAN einrichten",
+    imgBig = "zu groß (%d×%d)", imgBad = "lässt sich nicht öffnen",
     none = "Keine Projekte gefunden.", errCheck = "Fehler beim Suchen: %s",
     inst = "Installieren", upd = "Update", again = "Neu", current = "aktuell",
     notInst = "nicht installiert", unknown = "installiert (Version ?)",
@@ -68,7 +69,7 @@ local TXT = {
     noBridge1 = "Keine MC Brick Bridge gefunden.", noBridge2 = "Internes Modul auf CRSF stellen.",
     oldBridge = "Die Bridge braucht Firmware 2.8 oder neuer.", oldBridge2 = "Einmal mit Brick Connect updaten.",
     skipped = "übersprungen (Ordner fehlt)", writeErr = "Kann %s nicht schreiben",
-    note = "Hinweis", restartTool = "Update Center neu starten, um die neue Version zu nutzen.",
+    note = "Hinweis", restartTool = "Function Hub neu starten, um die neue Version zu nutzen.",
     noConn = "keine Verbindung", brokeOff = "abgebrochen", file = "Datei", noAnswer = "Bridge antwortet nicht",
     E1 = "kein WLAN", E2 = "GitHub nicht erreichbar", E3 = "Datei fehlerhaft", E4 = "zu groß",
     E5 = "Download beschädigt", E6 = "Flash-Fehler", E7 = "Bridge beschäftigt", E8 = "zu wenig Speicher",
@@ -85,12 +86,13 @@ local TXT = {
     noUninst = "Nicht deinstallierbar", yes = "Ja, löschen",
   },
   en = {
-    sub = "Updates from GitHub through the MC Brick Bridge",
+    sub = "Apps & updates",
     wlan = "WLAN", noWlan = "No WLAN connected", connecting = "Connecting to %s …",
     connected = "Connected: %s", wrongPw = "Wrong password for %s", notFound = "%s not in range",
     failed = "Connection to %s failed", scanning = "Searching networks …", wlanOff = "WLAN starting …",
     check = "Search", checking = "Looking for updates …", updateAll = "Update all",
-    needWlan = "Connect to a WLAN first.", needWlan2 = "Tap WLAN at the top.",
+    needWlan = "Connect to a WLAN first.", needWlan2 = "Tap the WLAN symbol at the top right.", wlanSetup = "Set up WLAN",
+    imgBig = "too large (%d×%d)", imgBad = "cannot be opened",
     none = "No projects found.", errCheck = "Search failed: %s",
     inst = "Install", upd = "Update", again = "Again", current = "up to date",
     notInst = "not installed", unknown = "installed (version ?)",
@@ -105,7 +107,7 @@ local TXT = {
     noBridge1 = "No MC Brick Bridge found.", noBridge2 = "Set the internal module to CRSF.",
     oldBridge = "The bridge needs firmware 2.8 or newer.", oldBridge2 = "Update it once with Brick Connect.",
     skipped = "skipped (folder missing)", writeErr = "Can't write %s",
-    note = "Note", restartTool = "Restart the Update Center to use the new version.",
+    note = "Note", restartTool = "Restart the Function Hub to use the new version.",
     noConn = "no connection", brokeOff = "broke off", file = "file", noAnswer = "bridge does not answer",
     E1 = "no WLAN", E2 = "GitHub not reachable", E3 = "file damaged", E4 = "too big",
     E5 = "download damaged", E6 = "flash error", E7 = "bridge busy", E8 = "not enough memory",
@@ -1079,13 +1081,22 @@ end
 -- lines of the converted README (kind byte + text), a few per run (EdgeTX limits the run time)
 local function layoutTick()
   local a = app
-  if not a or a.phase ~= "layout" then return end
+  if not a or (a.phase ~= "layout" and a.phase ~= "readme") or not a.src then return end
   for _ = 1, 25 do
     local s, e = string.find(a.src, "\n", a.pos, true)
+    if not s and #a.parts > 0 then
+      -- next received pieces (joined only when needed: no long string copies per frame)
+      a.src = string.sub(a.src, a.pos) .. table.concat(a.parts)
+      a.parts = {}
+      a.pos = 1
+      s, e = string.find(a.src, "\n", 1, true)
+    end
     if not s then
-      flushPara()
-      a.phase = "ready"
-      a.src = nil
+      if a.phase == "layout" then
+        flushPara()
+        a.phase = "ready"
+        a.src = nil
+      end
       return
     end
     local line = string.sub(a.src, a.pos, s - 1)
@@ -1141,13 +1152,57 @@ local function setItemH(it, h)
   if it.y + (a.headH or 0) < a.scroll then a.scroll = a.scroll + d end
 end
 
+-- width and height from the file head (PNG, JPEG, BMP); nil = unknown format
+local function imgDims(path)
+  local fh = io.open(path, "r")
+  if not fh then return nil end
+  local d = io.read(fh, 16384) or ""
+  io.close(fh)
+  local b = function(i) return string.byte(d, i) or 0 end
+  if string.sub(d, 2, 4) == "PNG" then
+    return b(17) * 16777216 + b(18) * 65536 + b(19) * 256 + b(20),
+           b(21) * 16777216 + b(22) * 65536 + b(23) * 256 + b(24)
+  elseif b(1) == 0x42 and b(2) == 0x4D then
+    local h = b(23) + b(24) * 256 + b(25) * 65536
+    if b(26) >= 128 then h = 16777216 - h end    -- negative height = top-down BMP
+    return b(19) + b(20) * 256 + b(21) * 65536, h
+  elseif b(1) == 0xFF and b(2) == 0xD8 then
+    local i = 3
+    while i + 8 <= #d do
+      if b(i) ~= 0xFF then return nil end
+      local m = b(i + 1)
+      if m >= 0xC0 and m <= 0xCF and m ~= 0xC4 and m ~= 0xC8 and m ~= 0xCC then
+        return b(i + 7) * 256 + b(i + 8), b(i + 5) * 256 + b(i + 6)
+      end
+      i = i + 2 + b(i + 2) * 256 + b(i + 3)
+    end
+  end
+  return nil
+end
+
+-- EdgeTX decodes a picture to 4 bytes per pixel first (plus the PNG data): bigger
+-- pictures do not fit into the memory of the radio
+local IMG_PIXELS_MAX = 480 * 480
+
 -- open the cached picture and scale it to the column width
 local function showImg(it)
   if not Bitmap then it.failed = true return end
+  local iw, ih = imgDims(imgFile(it))
+  if not iw then it.failed = true it.why = T("imgBad") return end
+  if iw * ih > IMG_PIXELS_MAX then
+    it.failed = true
+    it.why = string.format(T("imgBig"), iw, ih)
+    return
+  end
+  collectgarbage()
   local bmp = Bitmap.open(imgFile(it))
-  if not bmp then it.failed = true return end
-  local w, h = Bitmap.getSize(bmp)
-  if not w or w == 0 then it.failed = true return end
+  local w, h = 0, 0
+  if bmp then w, h = Bitmap.getSize(bmp) end
+  if not w or w == 0 then
+    it.failed = true
+    it.why = T("imgBad") .. " (" .. iw .. "×" .. ih .. ")"
+    return
+  end
   if w > CW then
     local nh = math.floor(h * CW / w)
     local small = Bitmap.resize(bmp, CW, nh)
@@ -1192,7 +1247,7 @@ local function imgTick()
   local viewH = H - VIEW_Y
   local off = a.scroll - (a.headH or 0)       -- README position at the top of the screen
   local top, bot = off - 60, off + viewH + 120
-  local busy = view or vdl or a.phase == "readme"
+  local busy = view or vdl or a.phase ~= "ready"      -- pictures after the whole text
   local loaded = 0
   for i = 1, #a.items do
     local it = a.items[i]
@@ -1243,13 +1298,13 @@ local openApp = function(p)
     return
   end
   app.phase = "readme"
-  local parts = {}
+  app.parts, app.src = {}, ""
+  local a = app
   viewStart(p, 0, nil, function(size)
-    app.size = size
-    vdlStart(size, function(chunk) parts[#parts + 1] = chunk end, function()
-      app.src = table.concat(parts)
-      parts = nil
-      app.phase = "layout"
+    a.size = size
+    -- the lines are laid out while the rest still comes (layoutTick)
+    vdlStart(size, function(chunk) a.parts[#a.parts + 1] = chunk end, function()
+      a.phase = "layout"
     end)
   end, function(why)
     app.phase = "error"
@@ -1348,7 +1403,7 @@ local function drawNoBridge()
   end
 end
 
-local LIST_Y, ROW_H = 118, 56
+local TOP, HEAD, ROW_H = 38, 44, 56   -- list area below the title bar; the tabs scroll with the list
 
 -- my apps: installed (or found on the SD card); library: all apps
 local function appLists()
@@ -1364,23 +1419,22 @@ local function appLists()
   return mine, store
 end
 
-local function drawList(list, by)
-  local viewH = by - 4 - LIST_Y
-  local sc = listScroll[tab]
-  local maxS = math.max(0, #list * ROW_H - viewH)
-  if sc > maxS then sc = maxS end
-  if sc < 0 then sc = 0 end
-  listScroll[tab] = sc
+local function listMax(list, by)
+  return math.max(0, HEAD + #list * ROW_H + 4 - (by - TOP))
+end
+
+-- rows of the list; y0 = top of the first row on the screen
+local function drawList(list, by, y0)
   for k = 1, #list do
     local p = list[k]
-    local y = LIST_Y + (k - 1) * ROW_H - sc
+    local y = y0 + (k - 1) * ROW_H
     if y > by then break end
-    if y + ROW_H > LIST_Y - ROW_H then
+    if y + ROW_H > TOP - ROW_H then
       local pp = p
-      local vis = y >= LIST_Y - 10 and y + ROW_H - 4 <= by + 10
+      local vis = y >= TOP - 10 and y + ROW_H - 4 <= by + 10
       rect(6, y, W - 12, ROW_H - 4, C.bar)
       -- the visible part of the row opens the app page (also a row half under the bottom bar)
-      local ty0, ty1 = math.max(y, LIST_Y), math.min(y + ROW_H - 4, by)
+      local ty0, ty1 = math.max(y, TOP), math.min(y + ROW_H - 4, by)
       if ty1 - ty0 > 10 then addBtn(6, ty0, W - 12, ty1 - ty0, function() openApp(pp) end) end
       local st = pkgState(p)
       local right = 14
@@ -1425,30 +1479,62 @@ local function drawList(list, by)
       end
     end
   end
-  scrollBar(LIST_Y, viewH, #list * ROW_H, sc)
+end
+
+-- WLAN symbol in the title bar: signal bars, colour line = state; opens the WLAN page
+local function wifiButton(x)
+  local _, wc = wifiText()
+  rect(x, 4, 60, 30, C.btn)
+  rect(x, 30, 60, 4, wc)
+  if wifi.state == 3 then rssiBars(x + 20, 8, wifi.rssi)
+  else text(x + 30, 8, T("wlan"), CENTER + SMLSIZE + C.white) end
+  addBtn(x, 0, 60, 38, openWifi)
 end
 
 local function drawMain()
   local by = H - 54
   local mine, store = {}, {}
   local ready = hasUpdater() and wifi.state == 3 and check.state == 2
+  local todo, nUpd = {}, 0
   if ready then
     if pkgCount < 0 and not fetchPkgsPending then
       fetchPkgs()
       fetchPkgsPending = true
     end
     mine, store = appLists()
-    -- the list first: the head and the bottom bar are drawn over it
-    if tab == "mine" then
-      if #mine == 0 and check.count > 0 then text(W / 2, LIST_Y + 30, T("noApps"), CENTER + SMLSIZE + C.text) end
-      drawList(mine, by)
-    else
-      drawList(store, by)
+    local bridgeP
+    for i = 1, #mine do
+      local st = pkgState(mine[i])
+      if st == 1 or st == 3 then
+        nUpd = nUpd + 1
+        if bit32.band(mine[i].flags, 1) ~= 0 then bridgeP = mine[i] else todo[#todo + 1] = mine[i] end
+      end
     end
-    rect(0, 38, W, LIST_Y - 38, C.bg)
+    if bridgeP then todo[#todo + 1] = bridgeP end   -- bridge firmware last (it restarts)
+    -- tabs and list scroll together; the title bar and the bottom bar are drawn over them
+    local list = (tab == "mine") and mine or store
+    local mx = listMax(list, by)
+    local sc = math.max(0, math.min(listScroll[tab], mx))
+    listScroll[tab] = sc
+    local ty = TOP + 6 - sc
+    if ty + 32 > TOP then
+      local tw = (W - 18) / 2
+      local tap = ty >= TOP - 12      -- mostly under the title bar: not tappable
+      button(6, ty, tw, 32, T("myApps") .. " (" .. #mine .. ")" .. (nUpd > 0 and ("  ·  " .. nUpd .. " " .. T("upd")) or ""),
+             tap and function() tab = "mine" end or nil, tab == "mine" and "primary" or nil, true)
+      button(12 + tw, ty, tw, 32, T("store") .. " (" .. #store .. ")",
+             tap and function() tab = "store" end or nil, tab == "store" and "primary" or nil, true)
+    end
+    if check.count == 0 then
+      text(W / 2, TOP + HEAD + 30 - sc, T("none"), CENTER + C.text)
+    elseif tab == "mine" and #mine == 0 then
+      text(W / 2, TOP + HEAD + 30 - sc, T("noApps"), CENTER + SMLSIZE + C.text)
+    end
+    drawList(list, by, TOP + HEAD - sc)
+    scrollBar(TOP, by - TOP, HEAD + #list * ROW_H + 4, sc)
   end
 
-  titleBar(APP_NAME, nil, T("sub") .. "  " .. VERSION)
+  titleBar(APP_NAME, nil, T("sub") .. "  ·  " .. VERSION)
   -- language switch DE / EN, shared with the other MisterCreators programs
   button(W - 48 - 62, 4, 56, 30, string.upper(lang), function()
     lang = (lang == "de") and "en" or "de"
@@ -1459,42 +1545,22 @@ local function drawMain()
     drawNoBridge()
     return
   end
-  -- WLAN row
-  local wt, wc = wifiText()
-  rect(6, 44, W - 12, 34, C.bar)
-  rect(6, 44, 5, 34, wc)
-  text(20, 52, fit(wt, W - 250, 0), C.white)
-  if wifi.state == 3 then rssiBars(W - 130, 52, wifi.rssi) end
-  button(W - 104, 48, 92, 26, T("wlan"), openWifi, nil, true)
+  wifiButton(W - 48 - 62 - 66)
 
   bottomBar()
   if wifi.state ~= 3 then
-    text(W / 2, 130, T("needWlan"), CENTER + C.white)
-    text(W / 2, 156, T("needWlan2"), CENTER + SMLSIZE + C.text)
+    local wt, wc = wifiText()
+    text(W / 2, 70, fit(wt, W - 40, 0), CENTER + wc)
+    text(W / 2, 110, T("needWlan"), CENTER + C.white)
+    text(W / 2, 136, T("needWlan2"), CENTER + SMLSIZE + C.text)
+    button(W / 2 - 100, 170, 200, 36, T("wlanSetup"), openWifi, "primary")
   else
     if not check.asked then startCheck() end
     if check.state == 1 then
-      text(W / 2, 140, T("checking"), CENTER + C.white)
+      text(W / 2, 120, T("checking"), CENTER + C.white)
     elseif check.state == 3 then
-      text(W / 2, 140, string.format(T("errCheck"), errTxt(check.err)), CENTER + C.danger)
+      text(W / 2, 120, string.format(T("errCheck"), errTxt(check.err)), CENTER + C.danger)
     elseif check.state == 2 then
-      if check.count == 0 then text(W / 2, 140, T("none"), CENTER + C.text) end
-      -- tabs
-      local tw = (W - 18) / 2
-      local nUpd = 0
-      local todo, bridgeP = {}, nil
-      for i = 1, #mine do
-        local st = pkgState(mine[i])
-        if st == 1 or st == 3 then
-          nUpd = nUpd + 1
-          if bit32.band(mine[i].flags, 1) ~= 0 then bridgeP = mine[i] else todo[#todo + 1] = mine[i] end
-        end
-      end
-      if bridgeP then todo[#todo + 1] = bridgeP end   -- bridge firmware last (it restarts)
-      button(6, 82, tw, 32, T("myApps") .. " (" .. #mine .. ")" .. (nUpd > 0 and ("  ·  " .. nUpd .. " " .. T("upd")) or ""),
-             function() tab = "mine" end, tab == "mine" and "primary" or nil, true)
-      button(12 + tw, 82, tw, 32, T("store") .. " (" .. #store .. ")",
-             function() tab = "store" end, tab == "store" and "primary" or nil, true)
       local bw = (W - 18) / 2
       if tab == "mine" then
         button(6, by + 7, bw, 40, T("check"), startCheck)
@@ -1774,7 +1840,7 @@ local function drawApp()
   appHead(a)
   local viewH = H - VIEW_Y
   local hh = a.headH
-  local maxS = math.max(0, hh + a.contentH + 10 - viewH)
+  local maxS = math.max(0, hh + a.contentH + ((a.phase == "readme" or a.phase == "error") and 60 or 10) - viewH)
   if a.scroll > maxS then a.scroll = maxS end
   if a.scroll < 0 then a.scroll = 0 end
   local x0 = 14
@@ -1801,13 +1867,14 @@ local function drawApp()
   end
 
   -- README
+  local ry = top + (#a.items > 0 and a.contentH + 6 or 20)   -- below the lines shown so far
   if a.phase == "readme" then
-    text(W / 2, top + 20, T("readmeLoad"), CENTER + C.text)
+    text(W / 2, ry, T("readmeLoad"), CENTER + SMLSIZE + C.text)
     if vdl and vdl.size > 0 then
-      progressBar(top + 50, vdl.off, vdl.size)
+      progressBar(ry + 24, vdl.off, vdl.size)
     end
   elseif a.phase == "error" then
-    text(W / 2, top + 20, string.format(T("readmeErr"), a.why or "?"), CENTER + C.text)
+    text(W / 2, ry, string.format(T("readmeErr"), a.why or "?"), CENTER + C.text)
   elseif a.phase == "nostore" then
     text(W / 2, top + 20, T("needStore"), CENTER + C.text)
   end
@@ -1822,7 +1889,7 @@ local function drawApp()
         else
           rect(x0, y + 4, CW, it.h - 8, C.bar)
           local msg = T("picture")
-          if it.failed then msg = msg .. "  ×"
+          if it.failed then msg = msg .. ":  " .. (it.why or "×")
           elseif it.loading and vdl and vdl.size > 0 then msg = msg .. "  " .. math.floor(100 * vdl.off / vdl.size) .. " %"
           elseif it.loading then msg = msg .. "  …" end
           text(x0 + CW / 2, y + it.h / 2 - 8, msg, CENTER + SMLSIZE + C.text)

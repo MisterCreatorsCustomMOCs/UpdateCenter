@@ -14,6 +14,9 @@ update.src.json (written by hand, lies next to update.json in the project folder
   "version": "1.7",                     raise it for every release
   "detect": "/WIDGETS/LightPad/main.lua",   file that shows the project is installed (optional)
   "note": "...",                        short note after the installation (optional, max 60 chars)
+  "description": "...",                 short text in the library (optional, max 99 chars;
+                                        without it the GitHub "About" text is used)
+  "readme": "docs/README.md",           README for the app page (optional, default README.md)
   "radio": "pl18ev",                    only for this radio (optional, e.g. firmware)
   "files": [
     {"src": "LightPad/*.lua", "dst": "/WIDGETS/LightPad/", "exclude": ["configs.lua"]},
@@ -33,8 +36,21 @@ update.src.json (written by hand, lies next to update.json in the project folder
 
 The script fills in size and SHA-256 and checks the limits of the bridge
 (48 files, 1.8 MB per package, destination max 50 characters).
+
+Pictures for the Function Hub: the radio can only open small pictures (EdgeTX decodes
+them to 4 bytes per pixel). For every picture in the README files of the repository the
+script writes a small JPEG copy to <repository>/.mcstore/<path of the picture>.jpg
+(max 450 pixels wide). The bridge loads this copy first. Needs Pillow:
+    pip install pillow
+Commit the .mcstore folder together with update.json.
 """
 import fnmatch, glob, hashlib, json, os, re, sys
+
+STORE_DIR = ".mcstore"
+STORE_W = 450                # README column of the Function Hub (480 - 30)
+STORE_H = 480                # stays under the pixel limit of the tool
+STORE_BG = (22, 24, 28)      # background of the README page (for transparent pictures)
+IMG_RE = re.compile(r'!\[[^\]]*\]\(\s*<?([^)\s>]+)>?[^)]*\)|<img[^>]*?src\s*=\s*["\']([^"\']+)["\']', re.I)
 
 MAX_FILES = 48
 MAX_SIZE = 0x1E0000          # firmware slot of the bridge = staging area
@@ -71,11 +87,15 @@ def build(folder):
     with open(src_file, encoding="utf-8") as f:
         src = json.load(f)
     out = {k: src[k] for k in ("id", "name", "version") }
-    for k in ("detect", "note", "radio"):
+    for k in ("detect", "note", "radio", "description", "readme"):
         if src.get(k):
             out[k] = src[k]
     if len(out.get("note", "")) > 60:
         raise SystemExit("  ERROR: note longer than 60 characters")
+    if len(out.get("description", "").encode("utf-8")) > 99:
+        raise SystemExit("  ERROR: description longer than 99 bytes")
+    if len(out.get("readme", "")) > 47:
+        raise SystemExit("  ERROR: readme path longer than 47 characters")
     total = 0
     if "bridge" in src:
         b = src["bridge"]
@@ -112,6 +132,75 @@ def build(folder):
         json.dump(out, f, indent=1, ensure_ascii=False)
         f.write("\n")
     print(f"  -> update.json: {out['id']} {out['version']}, {len(files)} files, {total} bytes")
+    store_images(folder, src.get("readme"))
+
+
+def repo_root(folder):
+    d = os.path.abspath(folder)
+    while True:
+        if os.path.isdir(os.path.join(d, ".git")):
+            return d
+        up = os.path.dirname(d)
+        if up == d:
+            return os.path.abspath(folder)
+        d = up
+
+
+def store_images(folder, readme=None):
+    """Small JPEG copies of all README pictures (see top)."""
+    root = repo_root(folder)
+    mds = glob.glob(os.path.join(root, "README*.md")) + glob.glob(os.path.join(folder, "README*.md"))
+    if readme:
+        mds.append(os.path.join(folder, readme))
+    pics = set()
+    for md in set(os.path.abspath(m) for m in mds if os.path.isfile(m)):
+        with open(md, encoding="utf-8", errors="replace") as f:
+            txt = f.read()
+        for m in IMG_RE.finditer(txt):
+            url = m.group(1) or m.group(2)
+            if "://" in url or url.startswith("data:"):
+                continue
+            url = url.split("#")[0].split("?")[0]
+            if url.startswith("/"):
+                p = os.path.join(root, url.lstrip("/"))
+            else:
+                p = os.path.join(os.path.dirname(md), url)
+            p = os.path.normpath(p)
+            if os.path.isfile(p) and p.startswith(root):
+                pics.add(p)
+    if not pics:
+        return
+    try:
+        from PIL import Image
+    except ImportError:
+        print("  NOTE: pictures for the Function Hub need Pillow:  pip install pillow")
+        return
+    made = 0
+    for p in sorted(pics):
+        rel = os.path.relpath(p, root).replace("\\", "/")
+        out = os.path.join(root, STORE_DIR, rel + ".jpg")
+        if os.path.isfile(out) and os.path.getmtime(out) >= os.path.getmtime(p):
+            continue
+        try:
+            im = Image.open(p)
+            im.seek(0)
+            if im.mode in ("RGBA", "LA", "P"):
+                im = im.convert("RGBA")
+                bg = Image.new("RGB", im.size, STORE_BG)
+                bg.paste(im, mask=im.split()[3])
+                im = bg
+            else:
+                im = im.convert("RGB")
+            w, h = im.size
+            f = min(1.0, STORE_W / w, STORE_H / h)
+            if f < 1.0:
+                im = im.resize((max(1, round(w * f)), max(1, round(h * f))), Image.LANCZOS)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            im.save(out, "JPEG", quality=88, progressive=False, optimize=True)
+            made += 1
+        except Exception as e:
+            print(f"  NOTE: picture {rel} skipped ({e})")
+    print(f"  pictures for the Function Hub: {len(pics)} ({made} new) in {STORE_DIR}/")
 
 
 def main(args):
