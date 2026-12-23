@@ -1,4 +1,5 @@
--- Function Hub (formerly MC Update Center) v2.2 for EdgeTX (Flysky Paladin PL18 / PL18EV)
+local toolName = "TNS|MC Functions Hub|TNE"   -- first line: EdgeTX only reads the first 1024 bytes for the name
+-- MC Functions Hub (formerly MC Update Center) v2.3 for EdgeTX (Flysky Paladin PL18 / PL18EV)
 -- App store for all MisterCreators Custom MOCs projects on GitHub
 -- (Brick Connect, LightPad, ModelShare, PortFinder, ... and the MC Brick Bridge
 -- firmware). The MC Brick Bridge (2.8 or newer) connects to the home WLAN,
@@ -18,10 +19,8 @@
 --
 -- Install: /SCRIPTS/TOOLS/MCUpdate.lua
 
-local toolName = "TNS|Function Hub|TNE"
-
-local APP_NAME = "Function Hub"
-local VERSION  = "v2.2"
+local APP_NAME = "MC Functions Hub"
+local VERSION  = "v2.3"
 
 local FRAME       = 0x8C
 local ADDR_MODULE = 0xEE
@@ -69,7 +68,7 @@ local TXT = {
     noBridge1 = "Keine MC Brick Bridge gefunden.", noBridge2 = "Internes Modul auf CRSF stellen.",
     oldBridge = "Die Bridge braucht Firmware 2.8 oder neuer.", oldBridge2 = "Einmal mit Brick Connect updaten.",
     skipped = "übersprungen (Ordner fehlt)", writeErr = "Kann %s nicht schreiben",
-    note = "Hinweis", restartTool = "Function Hub neu starten, um die neue Version zu nutzen.",
+    note = "Hinweis", restartTool = "MC Functions Hub neu starten, um die neue Version zu nutzen.",
     noConn = "keine Verbindung", brokeOff = "abgebrochen", file = "Datei", noAnswer = "Bridge antwortet nicht",
     E1 = "kein WLAN", E2 = "GitHub nicht erreichbar", E3 = "Datei fehlerhaft", E4 = "zu groß",
     E5 = "Download beschädigt", E6 = "Flash-Fehler", E7 = "Bridge beschäftigt", E8 = "zu wenig Speicher",
@@ -83,6 +82,7 @@ local TXT = {
     uninstQ3 = "Eigene Einstellungen (z. B. configs.lua) bleiben.",
     uninstDone = "%s ist deinstalliert.", filesLoad = "Lade Dateiliste …",
     installedV = "installiert %s", size = "Größe", picture = "Bild",
+    imgAsk = "fragt die Bridge", imgFetch = "Bridge lädt von GitHub", imgWait = "wartet", imgTime = "Zeitüberschreitung", imgRetry = "antippen: neu laden",
     noUninst = "Nicht deinstallierbar", yes = "Ja, löschen",
   },
   en = {
@@ -107,7 +107,7 @@ local TXT = {
     noBridge1 = "No MC Brick Bridge found.", noBridge2 = "Set the internal module to CRSF.",
     oldBridge = "The bridge needs firmware 2.8 or newer.", oldBridge2 = "Update it once with Brick Connect.",
     skipped = "skipped (folder missing)", writeErr = "Can't write %s",
-    note = "Note", restartTool = "Restart the Function Hub to use the new version.",
+    note = "Note", restartTool = "Restart the MC Functions Hub to use the new version.",
     noConn = "no connection", brokeOff = "broke off", file = "file", noAnswer = "bridge does not answer",
     E1 = "no WLAN", E2 = "GitHub not reachable", E3 = "file damaged", E4 = "too big",
     E5 = "download damaged", E6 = "flash error", E7 = "bridge busy", E8 = "not enough memory",
@@ -121,6 +121,7 @@ local TXT = {
     uninstQ3 = "Your own settings (e.g. configs.lua) stay.",
     uninstDone = "%s is uninstalled.", filesLoad = "Loading file list …",
     installedV = "installed %s", size = "Size", picture = "Picture",
+    imgAsk = "asking the bridge", imgFetch = "bridge loads from GitHub", imgWait = "waiting", imgTime = "timeout", imgRetry = "tap: load again",
     noUninst = "Can't be uninstalled", yes = "Yes, delete",
   },
 }
@@ -1184,6 +1185,38 @@ end
 -- pictures do not fit into the memory of the radio
 local IMG_PIXELS_MAX = 480 * 480
 
+-- Decoded pictures stay in memory until the app page closes. EdgeTX allows Lua 2 MB
+-- for bitmaps; above BMP_BUDGET the picture farthest away is freed (its file stays in
+-- the cache on the SD card and is opened again when it comes back into view).
+local BMP_BUDGET = 1500000
+local bmpUsed = 0
+
+local function freeBmp(it)
+  if it.bmp then
+    it.bmp = nil
+    bmpUsed = math.max(0, bmpUsed - (it.mem or 0))
+    it.mem = 0
+  end
+end
+
+-- free pictures (farthest from y first) until "need" bytes fit; keep the visible ones
+local function makeRoom(need, y, keep)
+  local a = app
+  while bmpUsed + need > BMP_BUDGET do
+    local far, fd
+    for i = 1, #a.items do
+      local x = a.items[i]
+      if x.bmp and x ~= keep then
+        local d = math.abs(x.y - y)
+        if not fd or d > fd then far, fd = x, d end
+      end
+    end
+    if not far then return end
+    freeBmp(far)
+  end
+  collectgarbage()
+end
+
 -- open the cached picture and scale it to the column width
 local function showImg(it)
   if not Bitmap then it.failed = true return end
@@ -1194,10 +1227,17 @@ local function showImg(it)
     it.why = string.format(T("imgBig"), iw, ih)
     return
   end
-  collectgarbage()
+  makeRoom(iw * ih * 2, it.y, it)
   local bmp = Bitmap.open(imgFile(it))
   local w, h = 0, 0
   if bmp then w, h = Bitmap.getSize(bmp) end
+  if not w or w == 0 then
+    -- not enough memory? free all others and try once more
+    bmp = nil
+    makeRoom(BMP_BUDGET, it.y, it)
+    bmp = Bitmap.open(imgFile(it))
+    if bmp then w, h = Bitmap.getSize(bmp) end
+  end
   if not w or w == 0 then
     it.failed = true
     it.why = T("imgBad") .. " (" .. iw .. "×" .. ih .. ")"
@@ -1213,64 +1253,88 @@ local function showImg(it)
   else
     it.bmp, it.bw, it.bh = bmp, w, h
   end
+  it.mem = it.bw * it.bh * 2
+  bmpUsed = bmpUsed + it.mem
   setItemH(it, it.bh + 8)
 end
 
 local function loadImg(it)
   mkdirs(CACHE_DIR)
   local fh = io.open(imgFile(it) .. ".mcu", "w")
-  if not fh then it.failed = true return end
+  if not fh then it.failed = true it.why = "SD" return end
   it.loading = true
-  viewStart(app.p, 1, it.path, function(size)
-    it.size = size
-    vdlStart(size, function(chunk) io.write(fh, chunk) end, function()
-      io.close(fh)
-      if exists(imgFile(it)) then del(imgFile(it)) end
-      rename(imgFile(it) .. ".mcu", imgFile(it))
-      it.loading = false
-      it.cached = true
-      showImg(it)
-    end)
-  end, function(why)
-    io.close(fh)
+  it.since, it.got = getTime(), -1
+  local function fail(why)
+    if fh then io.close(fh) fh = nil end
     del(imgFile(it) .. ".mcu")
     it.loading = false
     it.failed = true
     it.why = why
-  end)
+  end
+  it.fail = fail
+  viewStart(app.p, 1, it.path, function(size)
+    it.size = size
+    it.since = getTime()
+    vdlStart(size, function(chunk) io.write(fh, chunk) end, function()
+      io.close(fh)
+      fh = nil
+      if exists(imgFile(it)) then del(imgFile(it)) end
+      rename(imgFile(it) .. ".mcu", imgFile(it))
+      it.loading = false
+      it.fail = nil
+      it.cached = true
+    end)
+  end, fail)
 end
 
--- pictures: load the next one that is (nearly) visible, free the ones far away
+-- Pictures: all are downloaded into the cache one after another (nearest first) as soon
+-- as the text is complete; the ones in view are opened from the cache.
 local function imgTick()
   local a = app
   if not a or not a.items then return end
   local viewH = H - VIEW_Y
   local off = a.scroll - (a.headH or 0)       -- README position at the top of the screen
   local top, bot = off - 60, off + viewH + 120
-  local busy = view or vdl or a.phase ~= "ready"      -- pictures after the whole text
-  local loaded = 0
+  local busy = view or vdl or a.phase ~= "ready"      -- downloads after the whole text
+  local opened = false
+  local nextIt, nextD
+  local t = getTime()
   for i = 1, #a.items do
     local it = a.items[i]
     if it.k == "i" then
       local near = it.y + it.h >= top and it.y <= bot
-      if it.bmp then
-        loaded = loaded + 1
-        if it.y + it.h < off - 2 * viewH or it.y > off + 3 * viewH then
-          it.bmp = nil          -- far away: free, the file stays in the cache
-          collectgarbage()
+      if it.loading then
+        -- watchdog: no progress for 20 s (or 45 s while the bridge loads from GitHub)
+        local got = vdl and vdl.off or -1
+        if got ~= it.got then it.got, it.since = got, t end
+        if t - it.since > (vdl and 2000 or 4500) then
+          viewCancel()
+          if it.fail then it.fail(T("imgTime")) end
+          busy = false
         end
-      elseif near and not it.failed and not it.loading and not busy then
-        if it.cached then
-          showImg(it)
-        elseif #it.path > 54 then
-          it.failed = true       -- path too long for one request
+      elseif it.cached and not it.bmp and not it.failed then
+        if near and not opened then
+          showImg(it)              -- also while another picture is downloading
+          opened = true
+        end
+      elseif not it.cached and not it.failed then
+        if #it.path > 54 then
+          it.failed = true         -- path too long for one request
         else
-          loadImg(it)
-          busy = true
+          local d = near and -1 or math.abs(it.y - off)
+          if not nextD or d < nextD then nextIt, nextD = it, d end
         end
       end
     end
   end
+  if nextIt and not busy then loadImg(nextIt) end
+end
+
+-- tap on a picture that failed: try again
+local function retryImg(it)
+  it.failed = false
+  it.why = nil
+  freeBmp(it)
 end
 
 local function closeApp()
@@ -1278,7 +1342,7 @@ local function closeApp()
   if app and app.items then
     for i = 1, #app.items do
       local it = app.items[i]
-      it.bmp = nil
+      freeBmp(it)
       if it.k == "i" and it.n then
         del(imgFile(it))
         del(imgFile(it) .. ".mcu")
@@ -1286,6 +1350,7 @@ local function closeApp()
     end
   end
   app = nil
+  bmpUsed = 0
   collectgarbage()
   screen = "main"
 end
@@ -1891,8 +1956,17 @@ local function drawApp()
           local msg = T("picture")
           if it.failed then msg = msg .. ":  " .. (it.why or "×")
           elseif it.loading and vdl and vdl.size > 0 then msg = msg .. "  " .. math.floor(100 * vdl.off / vdl.size) .. " %"
-          elseif it.loading then msg = msg .. "  …" end
+          elseif it.loading and view and view.stage == "wait" then msg = msg .. ":  " .. T("imgFetch")
+          elseif it.loading then msg = msg .. ":  " .. T("imgAsk")
+          elseif it.cached then msg = msg .. "  …"
+          elseif a.phase == "ready" then msg = msg .. ":  " .. T("imgWait") end
           text(x0 + CW / 2, y + it.h / 2 - 8, msg, CENTER + SMLSIZE + C.text)
+          if it.failed then
+            text(x0 + CW / 2, y + it.h / 2 + 10, T("imgRetry"), CENTER + SMLSIZE + C.accent)
+            local ty0, ty1 = math.max(y + 4, VIEW_Y), math.min(y + it.h - 4, H)
+            local itt = it
+            if ty1 - ty0 > 10 then addBtn(x0, ty0, CW, ty1 - ty0, function() retryImg(itt) end) end
+          end
         end
       elseif it.k == "r" then
         rect(x0, y + 6, CW, 1, C.btn)
