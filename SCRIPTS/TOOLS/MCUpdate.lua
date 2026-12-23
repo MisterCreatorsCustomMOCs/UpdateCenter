@@ -1,4 +1,4 @@
--- MC Update Center v2.0 for EdgeTX (Flysky Paladin PL18 / PL18EV)
+-- MC Update Center v2.1 for EdgeTX (Flysky Paladin PL18 / PL18EV)
 -- App store for all MisterCreators Custom MOCs projects on GitHub
 -- (Brick Connect, LightPad, ModelShare, PortFinder, ... and the MC Brick Bridge
 -- firmware). The MC Brick Bridge (2.8 or newer) connects to the home WLAN,
@@ -6,7 +6,7 @@
 -- SD card. Files are written as <name>.mcu first and only replace the old file
 -- when they arrived completely.
 --
--- "My apps": installed apps, update, uninstall. "Store": apps not installed yet.
+-- "My apps": installed apps, update, uninstall. "Library": all apps.
 -- App page: README of the repository with its pictures (bridge 2.10), install /
 -- update / uninstall. Pictures are cached on the SD card while the page is open.
 --
@@ -21,7 +21,7 @@
 local toolName = "TNS|MC Update Center|TNE"
 
 local APP_NAME = "MC Update Center"
-local VERSION  = "v2.0"
+local VERSION  = "v2.1"
 
 local FRAME       = 0x8C
 local ADDR_MODULE = 0xEE
@@ -69,13 +69,13 @@ local TXT = {
     oldBridge = "Die Bridge braucht Firmware 2.8 oder neuer.", oldBridge2 = "Einmal mit Brick Connect updaten.",
     skipped = "übersprungen (Ordner fehlt)", writeErr = "Kann %s nicht schreiben",
     note = "Hinweis", restartTool = "Update Center neu starten, um die neue Version zu nutzen.",
-    noConn = "keine Verbindung", brokeOff = "abgebrochen", file = "Datei",
+    noConn = "keine Verbindung", brokeOff = "abgebrochen", file = "Datei", noAnswer = "Bridge antwortet nicht",
     E1 = "kein WLAN", E2 = "GitHub nicht erreichbar", E3 = "Datei fehlerhaft", E4 = "zu groß",
     E5 = "Download beschädigt", E6 = "Flash-Fehler", E7 = "Bridge beschäftigt", E8 = "zu wenig Speicher",
     E9 = "abgebrochen",
-    myApps = "Meine Apps", store = "Store", toApp = "Zur App", remove = "Entfernen",
+    myApps = "Meine Apps", store = "Bibliothek", isInst = "Installiert", toApp = "Zur App", remove = "Entfernen",
     uninstall = "Deinstallieren", reinstall = "Neu installieren",
-    noApps = "Noch keine Apps installiert. Schau in den Store.", allInstalled = "Alle Apps sind installiert.",
+    noApps = "Noch keine Apps installiert. Schau in die Bibliothek.", allInstalled = "Alle Apps sind installiert.",
     readmeLoad = "Lade Beschreibung …", readmeErr = "Beschreibung nicht verfügbar (%s)",
     needStore = "Beschreibung und Bilder brauchen Bridge 2.10.",
     uninstQ = "%s deinstallieren?", uninstQ2 = "%d Dateien werden gelöscht.",
@@ -106,13 +106,13 @@ local TXT = {
     oldBridge = "The bridge needs firmware 2.8 or newer.", oldBridge2 = "Update it once with Brick Connect.",
     skipped = "skipped (folder missing)", writeErr = "Can't write %s",
     note = "Note", restartTool = "Restart the Update Center to use the new version.",
-    noConn = "no connection", brokeOff = "broke off", file = "file",
+    noConn = "no connection", brokeOff = "broke off", file = "file", noAnswer = "bridge does not answer",
     E1 = "no WLAN", E2 = "GitHub not reachable", E3 = "file damaged", E4 = "too big",
     E5 = "download damaged", E6 = "flash error", E7 = "bridge busy", E8 = "not enough memory",
     E9 = "cancelled",
-    myApps = "My apps", store = "Store", toApp = "Open", remove = "Remove",
+    myApps = "My apps", store = "Library", isInst = "Installed", toApp = "Open", remove = "Remove",
     uninstall = "Uninstall", reinstall = "Reinstall",
-    noApps = "No apps installed yet. Have a look in the store.", allInstalled = "All apps are installed.",
+    noApps = "No apps installed yet. Have a look in the library.", allInstalled = "All apps are installed.",
     readmeLoad = "Loading description …", readmeErr = "Description not available (%s)",
     needStore = "Description and pictures need bridge 2.10.",
     uninstQ = "Uninstall %s?", uninstQ2 = "%d files will be deleted.",
@@ -989,7 +989,14 @@ local function viewTick()
     view.stage = "sent"
     view.at = t + 150
   elseif view.stage == "sent" and t >= view.at then
-    view.stage = "start"            -- no answer: again
+    view.tries = view.tries + 1     -- no answer: again, give up after ~15 s
+    if view.tries >= 10 then
+      local v = view
+      view = nil
+      v.onError(T("noAnswer"))
+    else
+      view.stage = "start"
+    end
   elseif view.stage == "wait" and t >= view.at and not queueHas(0x6C) then
     send(0x6C)
     view.at = t + 30
@@ -1006,7 +1013,7 @@ end
 -- App page: README as text with pictures
 ---------------------------------------------------------------------
 local CW         -- width of the text column
-local VIEW_Y = 118
+local VIEW_Y = 40     -- below the title bar; the head of the page scrolls with the README
 local FONT = {}  -- kind -> { flags, line height, indent, color key }
 
 local function setupFonts()
@@ -1131,7 +1138,7 @@ local function setItemH(it, h)
   end
   a.contentH = a.contentH + d
   -- picture above the visible part: keep the view where it is
-  if it.y < a.scroll then a.scroll = a.scroll + d end
+  if it.y + (a.headH or 0) < a.scroll then a.scroll = a.scroll + d end
 end
 
 -- open the cached picture and scale it to the column width
@@ -1183,7 +1190,8 @@ local function imgTick()
   local a = app
   if not a or not a.items then return end
   local viewH = H - VIEW_Y
-  local top, bot = a.scroll - 60, a.scroll + viewH + 120
+  local off = a.scroll - (a.headH or 0)       -- README position at the top of the screen
+  local top, bot = off - 60, off + viewH + 120
   local busy = view or vdl or a.phase == "readme"
   local loaded = 0
   for i = 1, #a.items do
@@ -1192,7 +1200,7 @@ local function imgTick()
       local near = it.y + it.h >= top and it.y <= bot
       if it.bmp then
         loaded = loaded + 1
-        if it.y + it.h < a.scroll - 2 * viewH or it.y > a.scroll + 3 * viewH then
+        if it.y + it.h < off - 2 * viewH or it.y > off + 3 * viewH then
           it.bmp = nil          -- far away: free, the file stays in the cache
           collectgarbage()
         end
@@ -1342,14 +1350,15 @@ end
 
 local LIST_Y, ROW_H = 118, 56
 
--- my apps: installed (or found on the SD card); store: not installed yet
+-- my apps: installed (or found on the SD card); library: all apps
 local function appLists()
   local mine, store = {}, {}
   for i = 1, check.count do
     local p = pkgs[i]
     -- packages for another radio (e.g. firmware for the PL18 on a PL18EV) are hidden
     if p and p.id and p.radio and (p.radio == "" or p.radio == radioName) then
-      if pkgState(p) == 2 then store[#store + 1] = p else mine[#mine + 1] = p end
+      store[#store + 1] = p
+      if pkgState(p) ~= 2 then mine[#mine + 1] = p end
     end
   end
   return mine, store
@@ -1370,7 +1379,9 @@ local function drawList(list, by)
       local pp = p
       local vis = y >= LIST_Y - 10 and y + ROW_H - 4 <= by + 10
       rect(6, y, W - 12, ROW_H - 4, C.bar)
-      if vis then addBtn(6, y, W - 12, ROW_H - 4, function() openApp(pp) end) end
+      -- the visible part of the row opens the app page (also a row half under the bottom bar)
+      local ty0, ty1 = math.max(y, LIST_Y), math.min(y + ROW_H - 4, by)
+      if ty1 - ty0 > 10 then addBtn(6, ty0, W - 12, ty1 - ty0, function() openApp(pp) end) end
       local st = pkgState(p)
       local right = 14
       if tab == "mine" then
@@ -1398,9 +1409,14 @@ local function drawList(list, by)
         text(14, y + 6, fit(p.name, W - right - 14, 0), C.white)
         text(14, y + 28, fit(info, W - right - 14, SMLSIZE), SMLSIZE + (st == 1 and C.accent or C.text))
       else
+        -- library: install / update, or "installed"
         local bx = W - 12 - 104
-        if vis then button(bx, y + 11, 98, 30, T("inst"), function() startJob({ pp }) end, "on", true)
-        else rect(bx, y + 11, 98, 30, C.on) end
+        local lbl, sty, fn = T("isInst"), "off", nil
+        if st == 2 then lbl, sty = T("inst"), "on"
+        elseif st == 1 or st == 3 then lbl, sty = T("upd"), "primary" end
+        if sty ~= "off" then fn = function() startJob({ pp }) end end
+        if vis then button(bx, y + 11, 98, 30, lbl, fn, sty, true)
+        else rect(bx, y + 11, 98, 30, C.btn) end
         right = W - bx + 8
         text(14, y + 4, fit(p.name, W - right - 14, 0), C.white)
         local ds = descCache[p.id]
@@ -1427,7 +1443,6 @@ local function drawMain()
       if #mine == 0 and check.count > 0 then text(W / 2, LIST_Y + 30, T("noApps"), CENTER + SMLSIZE + C.text) end
       drawList(mine, by)
     else
-      if #store == 0 and check.count > 0 then text(W / 2, LIST_Y + 30, T("allInstalled"), CENTER + SMLSIZE + C.text) end
       drawList(store, by)
     end
     rect(0, 38, W, LIST_Y - 38, C.bg)
@@ -1730,29 +1745,75 @@ local function actionFor(p)
   return T("reinstall"), nil
 end
 
+-- head of the app page: versions, short description over the whole width, buttons below
+local function appHead(a)
+  local ds = descCache[a.p.id] or ""
+  local key = lang .. "\1" .. ds
+  if a.headKey == key then return end
+  a.headKey = key
+  a.desc = {}
+  local line = ""
+  for word in string.gmatch(ds, "%S+") do
+    local try = (line == "") and word or (line .. " " .. word)
+    if textW(try, SMLSIZE) <= W - 40 then
+      line = try
+    else
+      a.desc[#a.desc + 1] = line
+      line = word
+      if #a.desc == 3 then line = "" break end
+    end
+  end
+  if line ~= "" and #a.desc < 3 then a.desc[#a.desc + 1] = line end
+  a.headH = 32 + #a.desc * 18 + 50
+end
+
 local function drawApp()
   local a = app
   if not a then screen = "main" return end
   local p = a.p
+  appHead(a)
   local viewH = H - VIEW_Y
-  -- content first, the fixed head is drawn over it
-  local maxS = math.max(0, a.contentH - viewH + 10)
+  local hh = a.headH
+  local maxS = math.max(0, hh + a.contentH + 10 - viewH)
   if a.scroll > maxS then a.scroll = maxS end
   if a.scroll < 0 then a.scroll = 0 end
   local x0 = 14
+  local top = VIEW_Y + hh - a.scroll          -- screen y of the README start
+
+  -- head
+  local hy = VIEW_Y + 4 - a.scroll
+  rect(6, hy, W - 12, hh - 8, C.bar)
+  local iv = installed(p)
+  local info = "Version " .. p.version .. "  ·  " .. kb(p.size or 0)
+  if iv and iv ~= p.version then info = info .. "  ·  " .. string.format(T("installedV"), iv) end
+  text(16, hy + 6, fit(info, W - 40, SMLSIZE), SMLSIZE + C.text)
+  for i = 1, #a.desc do
+    text(16, hy + 8 + i * 18, a.desc[i], SMLSIZE + C.white)
+  end
+  local byy = hy + 32 + #a.desc * 18
+  local label, style = actionFor(p)
+  local btnVis = byy >= VIEW_Y and byy + 34 <= H
+  if btnVis then
+    button(16, byy, 170, 34, label, function() startJob({ p }) end, style, true)
+    if iv and canUninstall(p) then
+      button(196, byy, 170, 34, T("uninstall"), function() startUninstall(p) end, "danger", true)
+    end
+  end
+
+  -- README
   if a.phase == "readme" then
-    text(W / 2, VIEW_Y + 40, T("readmeLoad"), CENTER + C.text)
+    text(W / 2, top + 20, T("readmeLoad"), CENTER + C.text)
     if vdl and vdl.size > 0 then
-      progressBar(VIEW_Y + 70, vdl.off, vdl.size)
+      progressBar(top + 50, vdl.off, vdl.size)
     end
   elseif a.phase == "error" then
-    text(W / 2, VIEW_Y + 40, string.format(T("readmeErr"), a.why or "?"), CENTER + C.text)
+    text(W / 2, top + 20, string.format(T("readmeErr"), a.why or "?"), CENTER + C.text)
   elseif a.phase == "nostore" then
-    text(W / 2, VIEW_Y + 40, T("needStore"), CENTER + C.text)
+    text(W / 2, top + 20, T("needStore"), CENTER + C.text)
   end
   for i = 1, #a.items do
     local it = a.items[i]
-    local y = VIEW_Y + it.y - a.scroll
+    local y = top + it.y
     if y > H then break end
     if y + it.h >= VIEW_Y - 40 then
       if it.k == "i" then
@@ -1775,26 +1836,9 @@ local function drawApp()
       end
     end
   end
-  scrollBar(VIEW_Y, viewH, a.contentH + 10, a.scroll)
-
-  -- head: name, versions, buttons
-  rect(0, 38, W, VIEW_Y - 38, C.bg)
+  scrollBar(VIEW_Y, viewH, hh + a.contentH + 10, a.scroll)
+  -- title bar over everything that scrolled up
   titleBar(p.name, closeApp)
-  rect(6, 42, W - 12, VIEW_Y - 46, C.bar)
-  local iv = installed(p)
-  local info = p.version .. "  ·  " .. kb(p.size or 0)
-  if iv and iv ~= p.version then info = info .. "  ·  " .. string.format(T("installedV"), iv) end
-  text(14, 46, fit(info, W - 250, SMLSIZE), SMLSIZE + C.text)
-  local ds = descCache[p.id] or ""
-  if ds ~= "" then
-    text(14, 64, fit(ds, W - 250, SMLSIZE), SMLSIZE + C.white)
-  end
-  local label, style = actionFor(p)
-  button(W - 226, 48, 108, 34, label, function() startJob({ p }) end, style, true)
-  if iv and canUninstall(p) then
-    button(W - 112, 48, 100, 34, T("uninstall"), function() startUninstall(p) end, "danger", true)
-  end
-  if p.note and p.note ~= "" then text(14, 88, fit(T("note") .. ": " .. p.note, W - 30, SMLSIZE), SMLSIZE + C.text) end
   drawToast(H - 34)
 end
 
