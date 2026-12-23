@@ -46,6 +46,11 @@
    "repo": "EdgeTX-2.12.5-Custom-Build-for-Flysky-Paladin-PL18EV",
    "branch": "main",
    "path": ""
+  },
+  {
+   "repo": "RCBoxConfig-for-EdgeTX",
+   "branch": "main",
+   "path": ""
   }
  ]
 }
