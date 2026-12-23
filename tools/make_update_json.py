@@ -37,7 +37,7 @@ update.src.json (written by hand, lies next to update.json in the project folder
 The script fills in size and SHA-256 and checks the limits of the bridge
 (48 files, 1.8 MB per package, destination max 50 characters).
 
-Pictures for the Function Hub: the radio can only open small pictures (EdgeTX decodes
+Pictures for the MC Functions Hub: the radio can only open small pictures (EdgeTX decodes
 them to 4 bytes per pixel). For every picture in the README files of the repository the
 script writes a small JPEG copy to <repository>/.mcstore/<path of the picture>.jpg
 (max 450 pixels wide). The bridge loads this copy first. Needs Pillow:
@@ -47,7 +47,7 @@ Commit the .mcstore folder together with update.json.
 import fnmatch, glob, hashlib, json, os, re, sys
 
 STORE_DIR = ".mcstore"
-STORE_W = 450                # README column of the Function Hub (480 - 30)
+STORE_W = 450                # README column of the MC Functions Hub (480 - 30)
 STORE_H = 480                # stays under the pixel limit of the tool
 STORE_BG = (22, 24, 28)      # background of the README page (for transparent pictures)
 IMG_RE = re.compile(r'!\[[^\]]*\]\(\s*<?([^)\s>]+)>?[^)]*\)|<img[^>]*?src\s*=\s*["\']([^"\']+)["\']', re.I)
@@ -173,7 +173,7 @@ def store_images(folder, readme=None):
     try:
         from PIL import Image
     except ImportError:
-        print("  NOTE: pictures for the Function Hub need Pillow:  pip install pillow")
+        print("  NOTE: pictures for the MC Functions Hub need Pillow:  pip install pillow")
         return
     made = 0
     for p in sorted(pics):
@@ -200,7 +200,7 @@ def store_images(folder, readme=None):
             made += 1
         except Exception as e:
             print(f"  NOTE: picture {rel} skipped ({e})")
-    print(f"  pictures for the Function Hub: {len(pics)} ({made} new) in {STORE_DIR}/")
+    print(f"  pictures for the MC Functions Hub: {len(pics)} ({made} new) in {STORE_DIR}/")
 
 
 def main(args):
