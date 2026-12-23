@@ -1,6 +1,6 @@
-# Neue Versionen veröffentlichen (MC Update Center)
+# Neue Versionen veröffentlichen (MC Functions Hub)
 
-Das Update Center braucht **keine GitHub-Releases**. Es liest direkt aus dem Repo (Branch `main`):
+Der Functions Hub braucht **keine GitHub-Releases**. Es liest direkt aus dem Repo (Branch `main`):
 
 1. `catalog.json` im Repo **UpdateCenter** – welche Projekte es gibt und in welchem Repo/Ordner sie liegen.
 2. `update.json` im Projekt – Version und Dateiliste mit Größe und Prüfsumme (SHA-256).
@@ -13,9 +13,9 @@ Das Update Center braucht **keine GitHub-Releases**. Es liest direkt aus dem Rep
    ```
    python tools/make_update_json.py "Y:\MisterCreators Custom MOCs\Projekte\EdgeTX\LightPad"
    ```
-4. Dateien **und** `update.json` committen und pushen.
+4. Dateien, `update.json` **und** den Ordner `.mcstore` (kleine Bilder für die App-Seite, braucht einmalig `pip install pillow`) committen und pushen.
 
-Fertig. Auf der Funke im Update Center auf **Suchen** tippen. GitHub liefert geänderte Dateien bis zu etwa 5 Minuten verzögert aus (Cache).
+Fertig. Auf der Funke im MC Functions Hub auf **Suchen** tippen. GitHub liefert geänderte Dateien bis zu etwa 5 Minuten verzögert aus (Cache).
 
 Wichtig: `update.json` immer nach der letzten Dateiänderung neu erzeugen. Passt die Prüfsumme nicht, lädt die Bridge die Datei nicht („Download beschädigt“).
 
@@ -48,6 +48,8 @@ Die Firmware der MC Brick Bridge liegt im Repo **BrickConnect-for-EdgeTX** im Or
 |---|---|
 | `id` | kurze Kennung, nie mehr ändern (steht in `installed.txt` auf der Funke) |
 | `name` | Name in der Liste (max. 20 Zeichen) |
+| `description` | Kurzbeschreibung in der Bibliothek (optional, max. 99 Zeichen; sonst der GitHub-„About“-Text) |
+| `readme` | README für die App-Seite (optional, Standard `README.md`) |
 | `version` | Versionsnummer; Vergleich Zahl für Zahl (`2.10` > `2.9`, `MC1.6` > `MC1.5`) |
 | `detect` | Datei, an der man erkennt, dass das Projekt schon installiert ist (optional) |
 | `note` | Hinweis nach der Installation (optional, max. 60 Zeichen) |
