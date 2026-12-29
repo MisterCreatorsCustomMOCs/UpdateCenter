@@ -19,7 +19,8 @@ App store for the EdgeTX radio: install, update and uninstall all MisterCreators
 
 ## Requirements
 
-- EdgeTX 2.12 with the MC custom firmware (internal module = CRSF on the Bluetooth port) and an **MC Brick Bridge**. Installing and updating needs bridge 2.8 or newer, the app pages (README, pictures, uninstall) need **bridge 2.10.2** or newer – the Functions Hub offers the bridge update itself.
+- EdgeTX 2.12 with the MC custom firmware (internal module = CRSF on the Bluetooth port) and an **MC Brick Bridge**. Installing and updating needs bridge 2.8 or newer, the app pages (README, pictures, uninstall) need **bridge 2.10.3** or newer – the Functions Hub offers the bridge update itself.
+- **Bridge 2.10.2 and "GitHub not reachable":** in this version downloads can break off. Install 2.10.3 once with Brick Connect: copy `mc-brick-bridge-2.10.3-esp32s3-ota.bin` from [BrickConnect-for-EdgeTX/BRICKBRIDGE](https://github.com/MisterCreatorsCustomMOCs/BrickConnect-for-EdgeTX/tree/main/BRICKBRIDGE) to `/BRICKBRIDGE` on the SD card and start the bridge update in Brick Connect.
 - A WLAN with internet access in range of the radio (2.4 GHz).
 
 ## Installation
