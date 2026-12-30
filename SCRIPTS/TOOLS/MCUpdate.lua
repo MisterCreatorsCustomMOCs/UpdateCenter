@@ -1,5 +1,5 @@
 local toolName = "TNS|MC Functions Hub|TNE"   -- first line: EdgeTX only reads the first 1024 bytes for the name
--- MC Functions Hub (formerly MC Update Center) v2.3 for EdgeTX (Flysky Paladin PL18 / PL18EV)
+-- MC Functions Hub (formerly MC Update Center) v2.4 for EdgeTX (Flysky Paladin PL18 / PL18EV)
 -- App store for all MisterCreators Custom MOCs projects on GitHub
 -- (Brick Connect, LightPad, ModelShare, PortFinder, ... and the MC Brick Bridge
 -- firmware). The MC Brick Bridge (2.8 or newer) connects to the home WLAN,
@@ -20,7 +20,7 @@ local toolName = "TNS|MC Functions Hub|TNE"   -- first line: EdgeTX only reads t
 -- Install: /SCRIPTS/TOOLS/MCUpdate.lua
 
 local APP_NAME = "MC Functions Hub"
-local VERSION  = "v2.3"
+local VERSION  = "v2.4"
 
 local FRAME       = 0x8C
 local ADDR_MODULE = 0xEE
@@ -400,6 +400,24 @@ end
 local function hasUpdater() return bridge.ok and bridge.info and bit32.band(bridge.features or 0, 2) ~= 0 end
 local function hasStore() return hasUpdater() and bit32.band(bridge.features or 0, 8) ~= 0 end
 
+local function hasSum() return bit32.band(bridge.features or 0, 16) ~= 0 end   -- 2.10.4+: data with checksum
+local function chunkSize() return hasSum() and 46 or 48 end
+
+-- length of the file data in a 0xE7 frame, nil = damaged (the CRC-8 of CRSF lets 1 of 256
+-- broken frames pass; then the block is asked for again)
+local function dataLen(d)
+  if not hasSum() then return #d - 8 end
+  local n = #d - 10
+  if n < 1 then return nil end
+  local a, b = 1, 0
+  for i = 4, 8 + n do
+    a = (a + d[i]) % 251
+    b = (b + a) % 251
+  end
+  if a ~= d[9 + n] or b ~= d[10 + n] then return nil end
+  return n
+end
+
 local function errTxt(e) return T("E" .. tostring(e)) end
 
 local handleData   -- file data (installation)
@@ -635,8 +653,28 @@ local function fileDone()
   closeFile()
   local fi = job.fileInfo
   local tmp = fi.dst .. ".mcu"
-  if exists(fi.dst) then del(fi.dst) end
+  -- the old file is only replaced when the new one is complete, and kept until the new one is in place
+  local st = fstat(tmp)
+  if not st or st.size ~= fi.size then
+    del(tmp)
+    finishJob(string.format(T("writeErr"), fi.dst))
+    return
+  end
+  local bak = fi.dst .. ".bak"
+  if exists(fi.dst) then
+    if exists(bak) then del(bak) end
+    rename(fi.dst, bak)
+  end
   rename(tmp, fi.dst)
+  if not exists(fi.dst) then
+    if exists(bak) then rename(bak, fi.dst) end
+    finishJob(string.format(T("writeErr"), fi.dst))
+    return
+  end
+  if exists(bak) then del(bak) end
+  -- compiled copy of the old version: EdgeTX would keep using it if the clock of the radio is behind
+  local luac = string.match(fi.dst, "^(.*%.lua)$")
+  if luac and exists(luac .. "c") then del(luac .. "c") end
   job.written[#job.written + 1] = (fi.opt or 0) .. "|" .. fi.dst
   job.file = job.file + 1
   if job.file >= job.nfiles then
@@ -660,23 +698,25 @@ local function requestData()
   end
   job.gap = false
   a[#a + 1] = job.chunks
+  a[#a + 1] = hasSum() and 1 or 0
   -- before everything else: data requests are the bottleneck
   table.insert(queue, 1, { ADDR_MODULE, ADDR_RADIO, 0x67, unpack(a) })
   job.reqAt = getTime()
-  job.reqEnd = job.off + job.chunks * 48
+  job.reqEnd = job.off + job.chunks * chunkSize()
 end
 
 handleData = nil
 local function onData(d)
   if not job or job.phase ~= "data" or d[4] ~= job.file then return end
+  local n = dataLen(d)
+  if not n then job.gap = true return end
   local off = u32(d, 5)
   if off ~= job.off then
     if off > job.off then job.gap = true end -- a frame got lost: ask again from job.off
     return
   end
-  local n = #d - 8
   if n <= 0 then return end
-  io.write(job.fh, string.char(unpack(d, 9, #d)))
+  io.write(job.fh, string.char(unpack(d, 9, 8 + n)))
   job.off = job.off + n
   job.bytes = job.bytes + n
   if job.off >= job.fileInfo.size then fileDone() end
@@ -902,22 +942,24 @@ local function vdlRequest()
   end
   vdl.gap = false
   a[#a + 1] = vdl.chunks
+  a[#a + 1] = hasSum() and 1 or 0
   table.insert(queue, 1, { ADDR_MODULE, ADDR_RADIO, 0x67, unpack(a) })
   vdl.reqAt = getTime()
-  vdl.reqEnd = vdl.off + vdl.chunks * 48
+  vdl.reqEnd = vdl.off + vdl.chunks * chunkSize()
 end
 
 local function vdlStart(size, sink, done)
   vdl = { size = size, off = 0, chunks = CHUNKS_MAX, okRuns = 0, sink = sink, done = done }
   vdl.onData = function(d)
+    local n = dataLen(d)
+    if not n then vdl.gap = true return end
     local off = u32(d, 5)
     if off ~= vdl.off then
       if off > vdl.off then vdl.gap = true end
       return
     end
-    local n = #d - 8
     if n <= 0 then return end
-    vdl.sink(string.char(unpack(d, 9, #d)))
+    vdl.sink(string.char(unpack(d, 9, 8 + n)))
     vdl.off = vdl.off + n
     if vdl.off >= vdl.size then
       local f = vdl.done
@@ -2042,6 +2084,12 @@ local function init()
   C.read    = lcd.RGB(222, 226, 234)
   loadLang()
   loadRegistry()
+  -- this tool knows its own version, also when it was copied from the PC
+  local own = string.sub(VERSION, 2)
+  if registry.updatecenter ~= own then
+    registry.updatecenter = own
+    saveRegistry()
+  end
   loadDesc()
   setupFonts()
   local _, radio = getVersion()
