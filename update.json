@@ -1,15 +1,15 @@
 {
  "id": "updatecenter",
  "name": "MC Functions Hub",
- "version": "2.3",
+ "version": "2.4",
  "detect": "/SCRIPTS/TOOLS/MCUpdate.lua",
  "description": "App store for all MisterCreators apps: install, update, uninstall",
  "files": [
   {
    "src": "SCRIPTS/TOOLS/MCUpdate.lua",
    "dst": "/SCRIPTS/TOOLS/MCUpdate.lua",
-   "size": 75079,
-   "sha256": "c080d6a310b2644249c4ac4c3687842b73175279ae2ae07ddb63be487c6a74a4"
+   "size": 76803,
+   "sha256": "ee3ef370f08ba5465112e0ef986ef4e32318ac9400d2b0035d564bc4984bdfbf"
   }
  ]
 }

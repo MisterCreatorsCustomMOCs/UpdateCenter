@@ -1,6 +1,6 @@
 # MC Functions Hub
 
-**Author:** MisterCreators Custom MOCs · **Version:** 2.3 · formerly *MC Update Center*
+**Author:** MisterCreators Custom MOCs · **Version:** 2.4 · formerly *MC Update Center*
 
 App store for the EdgeTX radio: install, update and uninstall all MisterCreators Custom MOCs apps straight from GitHub – without a PC. Every app has its own page with the README of its repository, including the pictures. The MC Brick Bridge connects to your home WLAN, downloads the files and sends them to the radio; the tool writes them to the SD card. The bridge firmware updates itself over WLAN.
 
@@ -19,8 +19,8 @@ App store for the EdgeTX radio: install, update and uninstall all MisterCreators
 
 ## Requirements
 
-- EdgeTX 2.12 with the MC custom firmware (internal module = CRSF on the Bluetooth port) and an **MC Brick Bridge**. Installing and updating needs bridge 2.8 or newer, the app pages (README, pictures, uninstall) need **bridge 2.10.3** or newer – the Functions Hub offers the bridge update itself.
-- **Bridge 2.10.2 and "GitHub not reachable":** in this version downloads can break off. Install 2.10.3 once with Brick Connect: copy `mc-brick-bridge-2.10.3-esp32s3-ota.bin` from [BrickConnect-for-EdgeTX/BRICKBRIDGE](https://github.com/MisterCreatorsCustomMOCs/BrickConnect-for-EdgeTX/tree/main/BRICKBRIDGE) to `/BRICKBRIDGE` on the SD card and start the bridge update in Brick Connect.
+- EdgeTX 2.12 with the MC custom firmware (internal module = CRSF on the Bluetooth port) and an **MC Brick Bridge**. Installing and updating needs bridge 2.8 or newer, the app pages (README, pictures, uninstall) need **bridge 2.10.4** or newer – the Functions Hub offers the bridge update itself.
+- **Bridge 2.10.2 and "GitHub not reachable":** in this version downloads can break off. Install 2.10.4 once with Brick Connect: copy `mc-brick-bridge-2.10.4-esp32s3-ota.bin` from [BrickConnect-for-EdgeTX/BRICKBRIDGE](https://github.com/MisterCreatorsCustomMOCs/BrickConnect-for-EdgeTX/tree/main/BRICKBRIDGE) to `/BRICKBRIDGE` on the SD card and start the bridge update in Brick Connect.
 - A WLAN with internet access in range of the radio (2.4 GHz).
 
 ## Installation
@@ -70,6 +70,7 @@ See [VEROEFFENTLICHEN.md](VEROEFFENTLICHEN.md) (German). In short: raise `versio
 
 ## Version history
 
+- **v2.4**: Safe installation: every data packet has a second checksum (needs bridge 2.10.4), a new file is checked before it replaces the old one. The Functions Hub knows its own version, also when it was copied from the PC. If the Functions Hub does not start after an update: delete `MCUpdate.lua` and `MCUpdate.luac` in `/SCRIPTS/TOOLS` and copy `MCUpdate.lua` from this repository.
 - **v2.3**: New name *MC Functions Hub* (also in the EdgeTX tools menu). App store: *My apps* and *Library*, app pages with README and pictures, uninstall, scrolling lists, WLAN symbol in the title bar. Pictures are cached until the page closes. Needs bridge 2.10.2 for the app pages.
 
 - **v1.3**: About 7 times faster transfer to the radio: requests only as many data frames as EdgeTX keeps for Lua between two runs (4), the next request goes out in the same run, lost frames are asked again after 0.25 s instead of 0.6 s.
